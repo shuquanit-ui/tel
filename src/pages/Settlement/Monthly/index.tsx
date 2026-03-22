@@ -8,14 +8,21 @@ import {
   Alert,
   Button,
   Card,
+  Col,
+  Divider,
   message,
+  Modal,
+  Popconfirm,
+  Row,
   Space,
   Statistic,
-  Tag,
-  Upload,
-  Typography,
   Tabs,
+  Tag,
+  Tree,
+  Typography,
+  Drawer,
   DatePicker,
+  Upload,
 } from 'antd';
 import React, { useState } from 'react';
 import { useRequest } from 'ahooks';
@@ -29,21 +36,30 @@ dayjs.extend(isSameOrBefore);
 const { Dragger } = Upload;
 const { Text } = Typography;
 
-import { Drawer } from 'antd';
-
 // ====== 视图2：全周期大盘日历 (按月统一下钻) ======
-const TimelineDashboard: React.FC<{ systemData: any[], loading: boolean }> = ({ systemData, loading }) => {
+const TimelineDashboard: React.FC<{ 
+  systemData: any[], 
+  loading: boolean, 
+  archivedMonths: string[], 
+  onArchive: (month: string) => void 
+}> = ({ systemData, loading, archivedMonths, onArchive }) => {
   const [detailVisible, setDetailVisible] = useState(false);
   const [currentMonthData, setCurrentMonthData] = useState<any>(null);
+  const [viewType, setViewType] = useState<'active' | 'archived'>('active');
 
   // 聚合生成每个月的大盘数据
   const generateMonthRows = () => {
     const months = [];
-    const currentMonthStr = dayjs().format('YYYY-MM');
-
-    for (let i = -11; i <= 6; i++) {
+    
+    // 我们回溯 12 个月，并预见 6 个月
+    for (let i = -12; i <= 6; i++) {
        const targetMonth = dayjs().add(i, 'month');
        const monthStr = targetMonth.format('YYYY-MM');
+       const isArchived = archivedMonths?.includes(monthStr);
+
+       // 根据当前视图过滤
+       if (viewType === 'active' && isArchived) continue;
+       if (viewType === 'archived' && !isArchived) continue;
        
         let total = 0; // 应结算卡数
         let inventory = 0; // 库中总数
@@ -59,9 +75,8 @@ const TimelineDashboard: React.FC<{ systemData: any[], loading: boolean }> = ({ 
            const isFuture = targetMonth.isAfter(dayjs(), 'month');
 
            if (periodsPassed >= 0 && !isFuture) {
-               inventory++; // 只要已开工，就计入库中存量
+               inventory++; 
                
-               // 如果该卡片在此月份属于“应在网运行”的周期内
                if (periodsPassed < card.totalPeriods) {
                    total++;
                    const st = card.historyStatuses?.[monthStr];
@@ -87,11 +102,12 @@ const TimelineDashboard: React.FC<{ systemData: any[], loading: boolean }> = ({ 
           months.push({
             month: monthStr,
             isFuture: targetMonth.isAfter(dayjs(), 'month'),
+            isArchived,
             total, active, stopped, missing, details, inventory, completed
           });
         }
     }
-    return months.reverse(); // 时间倒序，最近的月份在最前
+    return months.reverse(); 
   };
 
   const monthDataRows = generateMonthRows();
@@ -104,6 +120,7 @@ const TimelineDashboard: React.FC<{ systemData: any[], loading: boolean }> = ({ 
             <Space>
                 <Text strong style={{ fontSize: 16 }}>{dom}</Text>
                 {record.month === dayjs().format('YYYY-MM') && <Tag color="blue">本月</Tag>}
+                {record.isArchived && <Tag>已归档</Tag>}
             </Space>
         )
     },
@@ -121,11 +138,6 @@ const TimelineDashboard: React.FC<{ systemData: any[], loading: boolean }> = ({ 
         title: '正常在网', 
         dataIndex: 'active',
         render: (val: number) => <Text type="success">{val} 张</Text>
-    },
-    { 
-        title: '已停机', 
-        dataIndex: 'stopped',
-        render: (val: number) => <Text type="danger">{val} 张</Text>
     },
     { 
         title: '已完成', 
@@ -149,7 +161,17 @@ const TimelineDashboard: React.FC<{ systemData: any[], loading: boolean }> = ({ 
               }}
             >
               查看明细
-            </a>
+            </a>,
+            !record.isArchived && record.missing === 0 && !record.isFuture && (
+              <Popconfirm 
+                key="archive" 
+                title="确定归档该月份吗？" 
+                description="归档后将移至“已归档”列表，不再在主视图显示。"
+                onConfirm={() => onArchive(record.month)}
+              >
+                <a>归档</a>
+              </Popconfirm>
+            )
         ]
     }
   ];
@@ -178,16 +200,27 @@ const TimelineDashboard: React.FC<{ systemData: any[], loading: boolean }> = ({ 
     <>
       <Alert
         message="月度数据追踪面板"
-        description="按月汇总展示了系统内卡片的结算状态。对于尚未上传对账单的月份，系统会暂时标记为“未上传”，待上传真实账单后将自动更新实际状态。点击【查看明细】可穿透查看该月卡片详情。"
+        description="系统默认展示当前活跃（未归档）的月度统计。当某月所有对账单上传完成且无遗漏时，建议执行归档操作以精简主视图。"
         type="info"
         showIcon
         icon={<CalendarOutlined />}
         style={{ marginBottom: 16 }}
       />
+      
+      <Tabs 
+        activeKey={viewType} 
+        onChange={(k: any) => setViewType(k)}
+        items={[
+          { key: 'active', label: <Space><ClockCircleOutlined /> 进行中 ({monthDataRows.length})</Space> },
+          { key: 'archived', label: <Space><CheckCircleOutlined /> 已归档 ({archivedMonths?.length || 0})</Space> }
+        ]}
+        style={{ marginBottom: 16 }}
+      />
+
       <ProTable
         headerTitle={
           <Space>
-            <span>各月度结算统计</span>
+            <span>{viewType === 'active' ? '各月度结算统计' : '历史归档记录'}</span>
             <Tag color="processing" style={{ fontWeight: 'normal' }}>
               库中在管总卡量：{systemData?.length || 0} 张
             </Tag>
@@ -244,7 +277,9 @@ const MonthlySettlement: React.FC = () => {
     willSettle: 0,
     willPause: 0,
     willComplete: 0,
+    extraCount: 0,
   });
+  const [extraCards, setExtraCards] = useState<any[]>([]);
 
   // 获取系统存量数据作为基准
   // 注意：沙盘需要过滤 `settled` 的记录，但【大全景日历】不需要，因此分开拿
@@ -283,6 +318,28 @@ const MonthlySettlement: React.FC = () => {
     const missingMonths = Object.keys(missingStats).sort((a, b) => b.localeCompare(a));
     return missingMonths.map(m => ({ month: m, count: missingStats[m] }));
   }, [allCards]);
+
+  // 获取已归档月份
+  const { data: archivedMonths, refresh: refreshArchived } = useRequest(async () => {
+    const res = await fetch('/api/settlement/archived-months');
+    const json = await res.json();
+    return json.data || [];
+  });
+
+  const { run: archiveMonth } = useRequest(async (month: string) => {
+    const res = await fetch('/api/settlement/archive-month', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ month }),
+    });
+    return res.json();
+  }, {
+    manual: true,
+    onSuccess: () => {
+      message.success('月度归档成功');
+      refreshArchived();
+    }
+  });
 
   const downloadTemplate = () => {
     const csvContent = "data:text/csv;charset=utf-8,\uFEFF卡号,状态\n13859298340,在网\n18800000002,停机\n";
@@ -360,15 +417,26 @@ const MonthlySettlement: React.FC = () => {
           };
         });
 
+        // 2. 识别系统外多出的卡片 (Excel 有，系统没有)
+        const extras = uploadedRecords.filter(up => {
+          const upNo = String(up['卡号'] || up['手机号'] || up['cardNo']);
+          return !(allCards || []).some((sys: any) => sys.cardNo === upNo);
+        }).map(up => ({
+          cardNo: String(up['卡号'] || up['手机号'] || up['cardNo']),
+          excelStatus: String(up['状态'] || up['当前状态'] || up['status']),
+        }));
+
         setAuditData(results);
+        setExtraCards(extras);
         setIsSettled(false);
         setStats({
           total: results.length,
           willSettle: results.filter((r: any) => r.action === 'settle').length,
           willPause: results.filter((r: any) => r.action === 'pause' || r.action === 'missing').length,
           willComplete: results.filter((r: any) => r.nextStatus === 'settled').length,
+          extraCount: extras.length,
         });
-        message.success('月度推演完成，请核对防呆列表');
+        message.success(`月度推演完成，识别到 ${results.length} 笔待处理，${extras.length} 笔系统外卡片`);
       } catch (err) {
         message.error('文件解析失败，请确保格式为标准 CSV');
       }
@@ -378,10 +446,66 @@ const MonthlySettlement: React.FC = () => {
   };
 
   const executeSettlement = () => {
-    message.loading({ content: '正在执行月度核销...', key: 'settle' });
+    message.loading({ content: '正在同步结算数据至生命周期...', key: 'settle' });
     setTimeout(() => {
-        message.success({ content: `已成功核销 ${stats.willSettle} 笔佣金，结转 ${stats.willComplete} 笔满期！`, key: 'settle', duration: 3 });
         setIsSettled(true);
+        message.destroy('settle');
+        
+        Modal.success({
+          title: `${targetMonth.format('YYYY-MM')} 月度核销报告`,
+          width: 520,
+          content: (
+            <div style={{ marginTop: 16 }}>
+              <Alert 
+                message="核销任务已完成" 
+                description={`系统已将 ${stats.total} 笔数据同步至全量台账。`} 
+                type="success" 
+                showIcon 
+                style={{ marginBottom: 16 }}
+              />
+              <Row gutter={16}>
+                <Col span={12}>
+                  <Statistic 
+                    title="本月满期结档" 
+                    value={stats.willComplete} 
+                    suffix="张" 
+                    valueStyle={{ color: '#faad14', fontWeight: 'bold' }} 
+                  />
+                  <div style={{ fontSize: 12, color: '#999', marginTop: 4 }}>
+                    这些卡片将在后续月份自动移入“已完成”队列，不再产生核销动作。
+                  </div>
+                </Col>
+                <Col span={12}>
+                  <Statistic 
+                    title="本月新增停机" 
+                    value={stats.willPause} 
+                    suffix="张" 
+                    valueStyle={{ color: '#ff4d4f', fontWeight: 'bold' }} 
+                  />
+                  <div style={{ fontSize: 12, color: '#999', marginTop: 4 }}>
+                    请及时关注停机原因，避免产生长时间的沉默存量。
+                  </div>
+                </Col>
+              </Row>
+              {stats.extraCount > 0 && (
+                <>
+                  <Divider dashed />
+                  <Alert 
+                    message="发现系统外异常卡片" 
+                    description={`Excel 中包含 ${stats.extraCount} 笔系统未建档卡号，已自动跳过。`} 
+                    type="error" 
+                    showIcon 
+                  />
+                </>
+              )}
+              <Divider dashed />
+              <div style={{ textAlign: 'center', color: '#666' }}>
+                🎉 本月正常发放佣金：<Text strong type="success">{stats.willSettle} 笔</Text>
+              </div>
+            </div>
+          ),
+          okText: '好的，去查看大盘',
+        });
     }, 1500);
   };
 
@@ -506,6 +630,21 @@ const MonthlySettlement: React.FC = () => {
         </Card>
       )}
 
+      {extraCards.length > 0 && (
+        <Alert
+          message={`识别到 ${extraCards.length} 笔系统外卡片`}
+          description={
+             <div style={{ maxHeight: 80, overflowY: 'auto' }}>
+                这些卡号在 Excel 中存在但在系统中未建档：
+                {extraCards.map(c => <Tag key={c.cardNo} color="default" style={{ marginBottom: 4 }}>{c.cardNo}</Tag>)}
+             </div>
+          }
+          type="error"
+          showIcon
+          style={{ marginBottom: 16 }}
+        />
+      )}
+      
       {auditData.length > 0 && (
         <>
           <ProCard gutter={12} ghost style={{ marginBottom: 16 }}>
@@ -563,7 +702,14 @@ const MonthlySettlement: React.FC = () => {
     {
       key: 'timeline',
       label: '月度数据追踪',
-      children: <TimelineDashboard systemData={allCards} loading={systemLoading} />,
+      children: (
+        <TimelineDashboard 
+          systemData={allCards} 
+          loading={systemLoading} 
+          archivedMonths={archivedMonths}
+          onArchive={archiveMonth}
+        />
+      ),
       icon: <ClockCircleOutlined />
     }
   ];

@@ -133,5 +133,6 @@ export const db = {
   auditLogs: [
     { id: 'l1', type: 'business', action: '系统启动', target: '结算配置', targetId: 'sys_0', operator: 'System', result: '成功', time: '2024-03-21 00:00:00' },
     { id: 'l2', type: 'card', action: '状态修复', target: '卡号: 13955555555', targetId: 'c1', operator: '管理员', result: '成功', time: '2024-03-22 09:00:00' },
-  ]
+  ],
+  monthlyArchived: ['2025-11'], // 默认归档一个较早的月份作为演示
 };

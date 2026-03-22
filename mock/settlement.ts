@@ -186,4 +186,15 @@ export default {
       }
     });
   },
+  'GET /api/settlement/archived-months': (req: Request, res: Response) => {
+    res.json({ data: (db as any).monthlyArchived || [], success: true });
+  },
+  'POST /api/settlement/archive-month': (req: Request, res: Response) => {
+    const { month } = req.body;
+    if (!(db as any).monthlyArchived) (db as any).monthlyArchived = [];
+    if (!(db as any).monthlyArchived.includes(month)) {
+      (db as any).monthlyArchived.push(month);
+    }
+    res.json({ success: true });
+  },
 };
