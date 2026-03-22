@@ -78,6 +78,28 @@ export default {
     });
   },
 
+  // 部门数据 (增加层级过滤)
+  'GET /api/departments': (req: Request, res: Response) => {
+    const account = getCurrentAccount(req);
+    const user = db.sysUsers.find(u => u.account === account);
+    let data = db.departments;
+
+    if (user?.role === 'level1') {
+      // 一级看到自己的大区
+      data = db.departments.filter(d => d.name === user.deptName);
+    } else if (user?.role === 'level2') {
+      // 二级看到所属大区，但可能需要特殊处理展示逻辑
+      data = db.departments.filter(d => d.name === user.deptName);
+    } else if (user?.role === 'level3') {
+        data = [];
+    }
+
+    res.json({
+      success: true,
+      data: data,
+    });
+  },
+
   'POST /api/users': (req: Request, res: Response) => {
     const { name, role, account, id, password } = req.body;
     db.sysUsers.unshift({
@@ -90,9 +112,12 @@ export default {
        deptName: '华东大区',
        teamName: '上海团队',
        parentL1: '马云飞',
-       parentL2: '林怀荣',
-       createdAt: new Date().toISOString().split('T')[0]
-    });
+        parentL2: '林怀荣',
+        createdAt: new Date().toISOString().split('T')[0],
+        monthCards: 0,
+        yearCards: 0,
+        totalCards: 0,
+     });
     res.json({ success: true });
   },
 

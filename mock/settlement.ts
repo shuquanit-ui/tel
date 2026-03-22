@@ -167,16 +167,12 @@ export default {
       return res.json({ success: false, message: '用户不存在' });
     }
 
-    // 构建层级链 (L1 -> L2 -> Team -> Self)
-    const hierarchy = [];
-    if (user.parentL1 && user.parentL1 !== '董事会' && user.parentL1 !== '系统') {
-      hierarchy.push({ label: '一级主管', name: user.parentL1 });
-    }
-    if (user.parentL2 && user.parentL2 !== user.name) {
-      hierarchy.push({ label: '二级主管', name: user.parentL2 });
-    }
-    hierarchy.push({ label: '所属核心团队', name: user.teamName });
-    hierarchy.push({ label: '本人', name: user.name, role: user.role });
+    // 构建层级链 (Dept -> Team -> Self)
+    const hierarchy = [
+      { label: '所属分公司', name: user.deptName },
+      { label: '所属核心团队', name: user.teamName },
+      { label: '本人', name: user.name, role: user.role }
+    ];
 
     return res.json({
       success: true,
@@ -199,26 +195,50 @@ export default {
   },
 
   'GET /api/settlement/bills': (req: Request, res: Response) => {
-    // 辅助库导入假设 (实际在 umi mock 环境中推荐直接使用或 dayjs)
     const dayjs = require('dayjs');
     const user = getCurrentUser(req);
     const { month = dayjs().format('YYYY-MM') } = req.query;
     
     const allCards = db.cards;
+    const archivedMonths = db.billArchivedMonths || [];
+
+    // 代理商视角：禁止查看已归档月份及未来月份
+    if (user?.role !== 'admin') {
+      const isFuture = dayjs(month as string).isAfter(dayjs(), 'month');
+      const isArchived = archivedMonths.includes(month as string);
+      if (isFuture || isArchived) {
+          return res.json({ data: null, success: true, message: isFuture ? '暂无后续账单' : '该账期已归档' });
+      }
+    }
     
-    if (user?.role === 'admin') {
+    // 如果是 管理员、一级代理 或 二级代理，返回下属列表汇总
+    if (user?.role === 'admin' || user?.role === 'level1' || user?.role === 'level2') {
       const agentsMap: Record<string, any> = {};
       
-      db.sysUsers.filter(u => u.role !== 'admin').forEach(u => {
+      // 过滤出该角色可见的账号
+      let subAgents = db.sysUsers.filter(u => u.role !== 'admin');
+      
+      if (user.role === 'level1') {
+        // 一级代理看该大区所有代理
+        subAgents = subAgents.filter(u => u.deptName === user.deptName);
+      } else if (user.role === 'level2') {
+        // 二级代理看该团队所有代理
+        subAgents = subAgents.filter(u => u.teamName === user.teamName);
+      }
+
+      const settledList = db.settledRecords[month as string] || [];
+
+      subAgents.forEach(u => {
         agentsMap[u.name] = {
           agentId: u.id,
           agentName: u.name,
           role: u.role,
-          deptName: u.deptName,
+          deptName: u.role === 'level1' ? u.deptName : u.teamName,
           totalCards: 0,
           activeCards: 0,
-          stoppedCards: 0,
+          abnormalCards: 0,
           commission: 0,
+          settleStatus: settledList.includes(u.id) ? 'settled' : 'pending',
         };
       });
 
@@ -226,6 +246,7 @@ export default {
         const recorder = card.recorderName; 
         if (agentsMap[recorder]) {
           agentsMap[recorder].totalCards++;
+
           const st = (card.historyStatuses as any)?.[month as string];
           if (st === 'active') {
             agentsMap[recorder].activeCards++;
@@ -241,17 +262,40 @@ export default {
               agentsMap[recorder].commission += amount;
             }
           } else if (st === 'stopped') {
-            agentsMap[recorder].stoppedCards++;
+            agentsMap[recorder].abnormalCards++;
           }
         }
       });
 
-      return res.json({ data: Object.values(agentsMap), success: true });
+      const { agentName, deptName, settleStatus } = req.query;
+
+      let result = Object.values(agentsMap);
+
+      // 模拟筛选逻辑
+      if (agentName) {
+        result = result.filter(a => a.agentName.includes(agentName as string));
+      }
+      if (deptName) {
+        // 穿透式筛选：匹配一级部门 (deptName) 或 二级团队 (teamName)
+        result = result.filter(a => {
+            const userRef = db.sysUsers.find(u => u.id === a.agentId);
+            return userRef?.deptName.includes(deptName as string) || userRef?.teamName.includes(deptName as string);
+        });
+      }
+      if (settleStatus) {
+        result = result.filter(a => a.settleStatus === settleStatus);
+      }
+
+      return res.json({ data: result, success: true });
     } else {
+      // 三级代理 仅返回个人汇总
       const myCards = allCards.filter(c => c.recorderName === user?.name);
       let totalCommission = 0;
       let activeCount = 0;
       let stoppedCount = 0;
+      
+      const settledList = db.settledRecords[month as string] || [];
+      const isSettled = settledList.includes(user?.id || '');
 
       myCards.forEach(card => {
         const st = (card.historyStatuses as any)?.[month as string];
@@ -279,9 +323,85 @@ export default {
           activeCount,
           stoppedCount,
           totalCommission,
+          settleStatus: isSettled ? 'settled' : 'pending',
         }, 
         success: true 
       });
     }
+  },
+  'GET /api/settlement/bill-detail': (req: Request, res: Response) => {
+    const { agentId, month } = req.query;
+    // 模拟数据
+    res.json({
+        success: true,
+        data: [
+            { id: 'cd1', cardNo: '13859298340', userName: '维尼', period: 3, type: 'subsequent', amount: 10.00 },
+            { id: 'cd2', cardNo: '18800000002', userName: '李四', period: 5, type: 'subsequent', amount: 4.00 },
+        ]
+    });
+  },
+  
+  'GET /api/settlement/bill-summary-list': (req: Request, res: Response) => {
+    const dayjs = require('dayjs');
+    const user = getCurrentUser(req);
+    const archivedMonths = db.billArchivedMonths || [];
+    
+    // 生成过去一年的月份
+    const months = [];
+    for (let i = 0; i < 12; i++) {
+        const m = dayjs().subtract(i, 'month').format('YYYY-MM');
+        
+        // 模拟数据
+        const isFuture = dayjs(m).isAfter(dayjs(), 'month');
+        const isArchived = archivedMonths.includes(m);
+        
+        // 如果管理员还没“上传” (模拟：如果是当月以后或特定月份，标记为未上传)
+        // 用户要求：若管理员没上传，代理商看不见。
+        const isUploaded = !isFuture && m !== dayjs().add(1, 'month').format('YYYY-MM'); 
+        
+        if (user?.role !== 'admin' && (!isUploaded || isArchived)) {
+            // 代理商不看未来、未上传或已归档 (用户说已归档不要显示了)
+            // 注意：用户原话是“如果都归档了，代理那里不要显示了，就显示当前暂无未结算完成的账单”
+            // 这意味着列表页可能为空。
+            continue;
+        }
+
+        months.push({
+            month: m,
+            totalCards: 3,
+            settleCards: 3,
+            activeCount: isArchived ? 3 : 1,
+            completedCount: isArchived ? 3 : 0,
+            unuploadedCount: m === '2026-03' ? 2 : 0,
+            status: isArchived ? 'archived' : 'processing',
+            isUploaded,
+        });
+    }
+    
+    return res.json({ data: months, success: true });
+  },
+
+  'POST /api/settlement/mark-settled': (req: Request, res: Response) => {
+    const { agentId, month } = req.body;
+    if (!db.settledRecords[month]) {
+      db.settledRecords[month] = [];
+    }
+    if (!db.settledRecords[month].includes(agentId)) {
+        db.settledRecords[month].push(agentId);
+    }
+    res.json({ success: true, message: '结算成功' });
+  },
+
+  'GET /api/settlement/bill-archived-months': (req: Request, res: Response) => {
+      res.json({ data: db.billArchivedMonths || [], success: true });
+  },
+
+  'POST /api/settlement/archive-month-bills': (req: Request, res: Response) => {
+      const { month } = req.body;
+      if (!db.billArchivedMonths) db.billArchivedMonths = [];
+      if (!db.billArchivedMonths.includes(month)) {
+          db.billArchivedMonths.push(month);
+      }
+      res.json({ success: true });
   },
 };

@@ -1,9 +1,18 @@
-import { UploadOutlined, CalculatorOutlined, CheckCircleOutlined, WarningOutlined, DollarOutlined, StopOutlined, DownloadOutlined, ClockCircleOutlined, CalendarOutlined } from '@ant-design/icons';
 import {
-  PageContainer,
-  ProCard,
-  ProTable,
-} from '@ant-design/pro-components';
+  UploadOutlined,
+  CalculatorOutlined,
+  CheckCircleOutlined,
+  WarningOutlined,
+  DollarOutlined,
+  StopOutlined,
+  DownloadOutlined,
+  ClockCircleOutlined,
+  CalendarOutlined,
+  FieldTimeOutlined,
+  InteractionOutlined,
+  SearchOutlined,
+} from '@ant-design/icons';
+import { PageContainer, ProCard, ProTable } from '@ant-design/pro-components';
 import {
   Alert,
   Button,
@@ -18,13 +27,13 @@ import {
   Statistic,
   Tabs,
   Tag,
-  Tree,
   Typography,
   Drawer,
   DatePicker,
   Upload,
 } from 'antd';
 import React, { useState } from 'react';
+import { history, useModel, useAccess } from 'umi';
 import { useRequest } from 'ahooks';
 import dayjs from 'dayjs';
 import isSameOrAfter from 'dayjs/plugin/isSameOrAfter';
@@ -37,15 +46,16 @@ const { Dragger } = Upload;
 const { Text } = Typography;
 
 // ====== 视图2：全周期大盘日历 (按月统一下钻) ======
-const TimelineDashboard: React.FC<{ 
-  systemData: any[], 
-  loading: boolean, 
-  archivedMonths: string[], 
-  onArchive: (month: string) => void 
+const TimelineDashboard: React.FC<{
+  systemData: any[];
+  loading: boolean;
+  archivedMonths: string[];
+  onArchive: (month: string) => void;
 }> = ({ systemData, loading, archivedMonths, onArchive }) => {
   const [detailVisible, setDetailVisible] = useState(false);
   const [currentMonthData, setCurrentMonthData] = useState<any>(null);
   const [viewType, setViewType] = useState<'active' | 'archived'>('active');
+  const access = useAccess(); // Access control for archive button
 
   // 聚合生成每个月的大盘数据
   const generateMonthRows = () => {
@@ -152,7 +162,8 @@ const TimelineDashboard: React.FC<{
     {
         title: '操作',
         valueType: 'option',
-        render: (_: any, record: any) => [
+        render: (_: any, record: any) => {
+          const actions = [
             <a 
               key="detail" 
               onClick={() => {
@@ -162,17 +173,24 @@ const TimelineDashboard: React.FC<{
             >
               查看明细
             </a>,
-            !record.isArchived && record.missing === 0 && !record.isFuture && (
+          ];
+
+          const canArchive = !record.isFuture && !record.isArchived && record.missing === 0 && access.canSettleArchive;
+
+          if (canArchive) {
+            actions.push(
               <Popconfirm 
                 key="archive" 
                 title="确定归档该月份吗？" 
                 description="归档后将移至“已归档”列表，不再在主视图显示。"
-                onConfirm={() => onArchive(record.month)}
+                onConfirm={() => onArchive?.(record.month)}
               >
                 <a>归档</a>
               </Popconfirm>
-            )
-        ]
+            );
+          }
+          return actions;
+        }
     }
   ];
 
@@ -280,6 +298,7 @@ const MonthlySettlement: React.FC = () => {
     extraCount: 0,
   });
   const [extraCards, setExtraCards] = useState<any[]>([]);
+  const access = useAccess(); // Initialize useAccess
 
   // 获取系统存量数据作为基准
   // 注意：沙盘需要过滤 `settled` 的记录，但【大全景日历】不需要，因此分开拿
@@ -675,16 +694,17 @@ const MonthlySettlement: React.FC = () => {
             pagination={{ pageSize: 10 }}
             scroll={{ x: 'max-content' }}
             toolBarRender={() => [
-              <Button 
-                key="execute" 
-                type="primary" 
-                size="large"
-                icon={<CalculatorOutlined />}
-                onClick={executeSettlement}
-                disabled={isSettled}
-              >
-                {isSettled ? '本月对账核销已执行' : '确认无误，执行本月全额核销'}
-              </Button>
+              auditData.length > 0 && !isSettled && access.canSettleExecute && (
+                <Popconfirm
+                   title="核销执行确认"
+                   description="确认后将按推演结果增加对应卡片的结算期数，此操作不可逆。"
+                   onConfirm={executeSettlement}
+                >
+                  <Button type="primary" danger icon={<InteractionOutlined />}>
+                    确认无误，执行本月全数核销
+                  </Button>
+                </Popconfirm>
+              )
             ]}
           />
         </>

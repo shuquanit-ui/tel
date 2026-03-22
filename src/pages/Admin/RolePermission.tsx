@@ -16,7 +16,7 @@ const { TabPane } = Tabs;
  * 权限定义常量
  */
 const MENU_OPTIONS = [
-  { label: '工作台 (Workbench)', value: 'workbench' },
+  { label: '工作台 (Dashboard)', value: 'workbench' },
   { label: '卡平台账 (Ledger)', value: 'ledger' },
   { label: '组织管理 (Organization)', value: 'organization' },
   { label: '结算中心 (Settlement)', value: 'settlement' },
@@ -25,11 +25,14 @@ const MENU_OPTIONS = [
 ];
 
 const ACTION_OPTIONS = [
-  { label: '新增用户 (user_add)', value: 'user_add' },
-  { label: '编辑用户 (user_edit)', value: 'user_edit' },
-  { label: '删除用户 (user_delete)', value: 'user_delete' },
-  { label: '导出台账 (ledger_export)', value: 'ledger_export' },
-  { label: '修改权限 (perm_manage)', value: 'perm_manage' },
+  { label: '办卡录入 (card_entry)', value: 'card_entry' },
+  { label: '物理删除卡片 (card_delete)', value: 'card_delete' },
+  { label: '执行月度结算 (settle_execute)', value: 'settle_execute' },
+  { label: '月度归档 (settle_archive)', value: 'settle_archive' },
+  { label: '结算配置修改 (settle_config)', value: 'settle_config' },
+  { label: '导出台账/账单 (data_export)', value: 'data_export' },
+  { label: '管理下级代理 (agent_manage)', value: 'agent_manage' },
+  { label: '修改权限矩阵 (perm_manage)', value: 'perm_manage' },
 ];
 
 const RolePermission: React.FC = () => {
@@ -112,10 +115,10 @@ const RolePermission: React.FC = () => {
               onChange={setActiveRole}
               style={{ height: '500px' }}
             >
-              <TabPane tab={<Space><Tag color="red">Admin</Tag> 超级管理员</Space>} key="admin" />
-              <TabPane tab={<Space><Tag color="blue">Level 1</Tag> 一级负责人</Space>} key="level1" />
-              <TabPane tab={<Space><Tag color="green">Level 2</Tag> 二级负责人</Space>} key="level2" />
-              <TabPane tab={<Space><Tag color="orange">Level 3</Tag> 三级人员</Space>} key="level3" />
+              <TabPane tab={<Space><Tag color="red">Admin</Tag> 管理员</Space>} key="admin" />
+              <TabPane tab={<Space><Tag color="blue">L1</Tag> 一级代理</Space>} key="level1" />
+              <TabPane tab={<Space><Tag color="green">L2</Tag> 二级代理</Space>} key="level2" />
+              <TabPane tab={<Space><Tag color="orange">L3</Tag> 三级代理</Space>} key="level3" />
             </Tabs>
           </Card>
         </Col>

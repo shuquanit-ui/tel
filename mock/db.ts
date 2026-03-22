@@ -1,11 +1,11 @@
 export const db = {
   sysUsers: [
-    { id: 'admin', name: '超级管理员', role: 'admin', account: 'admin', password: 'ant.design', status: 'enabled', deptName: '系统', teamName: '管理组', parentL1: '系统', parentL2: '系统', createdAt: '2023-01-01', monthCards: 0, yearCards: 0, totalCards: 0 },
-    { id: '1', name: '林怀荣', role: 'level2', account: 'linhr', password: 'ant.design', status: 'enabled', deptName: '华东大区', teamName: '上海团队', parentL1: '马云飞', parentL2: '林怀荣', createdAt: '2023-01-15', monthCards: 45, yearCards: 120, totalCards: 340 },
-    { id: '2', name: 'Bin', role: 'level2', account: 'bin', password: 'ant.design', status: 'enabled', deptName: '华东大区', teamName: '杭州二团', parentL1: '马云飞', parentL2: 'Bin', createdAt: '2023-03-22', monthCards: 30, yearCards: 90, totalCards: 210 },
-    { id: '3', name: '何彬鑫', role: 'level3', account: 'hebx', password: 'ant.design', status: 'enabled', deptName: '华东大区', teamName: '上海团队', parentL1: '马云飞', parentL2: '林怀荣', createdAt: '2023-04-10', monthCards: 12, yearCards: 45, totalCards: 88 },
-    { id: '4', name: '刘海斌', role: 'level3', account: 'liuhb', password: 'ant.design', status: 'enabled', deptName: '华东大区', teamName: '上海团队', parentL1: '马云飞', parentL2: '林怀荣', createdAt: '2023-05-01', monthCards: 25, yearCards: 80, totalCards: 156 },
-    { id: '9', name: '马云飞', role: 'level1', account: 'mayf', password: 'ant.design', status: 'enabled', deptName: '华东大区', teamName: '总部', parentL1: '董事会', parentL2: '马云飞', createdAt: '2024-03-01', monthCards: 110, yearCards: 350, totalCards: 890 },
+    { id: 'admin', name: '超级管理员', role: 'admin', account: 'admin', password: 'ant.design', status: 'enabled', deptName: '总公司', teamName: '财务中心' },
+    { id: 'mayf', name: '马云飞', role: 'level1', account: 'mayf', password: 'ant.design', status: 'enabled', deptName: '华东大区', teamName: '总部' },
+    { id: 'linhr', name: '林怀荣', role: 'level2', account: 'linhr', password: 'ant.design', status: 'enabled', deptName: '华东大区', teamName: '上海团队' },
+    { id: 'bin', name: 'Bin', role: 'level2', account: 'bin', password: 'ant.design', status: 'enabled', deptName: '华东大区', teamName: '杭州团队' },
+    { id: 'hebx', name: '何彬鑫', role: 'level3', account: 'hebx', password: 'ant.design', status: 'enabled', deptName: '华东大区', teamName: '上海团队' },
+    { id: 'liuhb', name: '刘海斌', role: 'level3', account: 'liuhb', password: 'ant.design', status: 'enabled', deptName: '华东大区', teamName: '上海团队' },
   ],
   departments: [
     { 
@@ -125,14 +125,25 @@ export const db = {
     { id: 'po1', userName: '刘海斌', templateName: '海斌个人专属返佣' }
   ],
   rolePermissions: [
-    { role: 'admin', permissions: { menus: ['workbench', 'ledger', 'organization', 'settlement', 'audit', 'admin'], actions: ['user_add', 'user_edit', 'user_delete', 'ledger_export', 'perm_manage'] } },
-    { role: 'level1', permissions: { menus: ['workbench', 'ledger', 'organization', 'settlement'], actions: ['user_add', 'user_edit', 'ledger_export'] } },
-    { role: 'level2', permissions: { menus: ['workbench', 'ledger', 'organization'], actions: [] } },
-    { role: 'level3', permissions: { menus: ['workbench', 'ledger'], actions: [] } },
+    { role: 'admin', permissions: { menus: ['workbench', 'ledger', 'organization', 'settlement', 'audit', 'admin'], actions: ['card_entry', 'card_delete', 'settle_execute', 'settle_archive', 'settle_config', 'data_export', 'agent_manage', 'perm_manage'] } },
+    { role: 'level1', permissions: { menus: ['workbench', 'ledger', 'organization', 'settlement'], actions: ['card_entry', 'data_export'] } },
+    { role: 'level2', permissions: { menus: ['workbench', 'ledger', 'organization', 'settlement'], actions: ['card_entry', 'data_export'] } },
+    { role: 'level3', permissions: { menus: ['workbench', 'ledger', 'settlement'], actions: ['card_entry'] } },
   ],
   auditLogs: [
     { id: 'l1', type: 'business', action: '系统启动', target: '结算配置', targetId: 'sys_0', operator: 'System', result: '成功', time: '2024-03-21 00:00:00' },
     { id: 'l2', type: 'card', action: '状态修复', target: '卡号: 13955555555', targetId: 'c1', operator: '管理员', result: '成功', time: '2024-03-22 09:00:00' },
   ],
-  monthlyArchived: ['2025-11'], // 默认归档一个较早的月份作为演示
+  monthlyArchived: ['2025-11'],
+  // 已结算记录: { '2026-02': ['agentId1', 'agentId2'] }
+  settledRecords: {} as Record<string, string[]>,
+  // 已归档账单月份
+  billArchivedMonths: [] as string[],
+  // 系统全局配置 (SAAS 定制化)
+  systemConfig: {
+    title: '数权结算系统',
+    logo: 'https://gw.alipayobjects.com/zos/rmsportal/KDpgvguMpGfqaHPjicRK.svg',
+    primaryColor: '#1677ff',
+    icp: '京ICP备2023000001号-1',
+  },
 };

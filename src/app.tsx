@@ -3,8 +3,6 @@ import type { Settings as LayoutSettings } from '@ant-design/pro-components';
 import { SettingDrawer } from '@ant-design/pro-components';
 import type { RequestConfig, RunTimeLayoutConfig } from '@umijs/max';
 import { history, Link } from '@umijs/max';
-import { DatePicker } from 'antd';
-import dayjs from 'dayjs';
 import React from 'react';
 import {
   AvatarDropdown,
@@ -27,6 +25,7 @@ const loginPath = '/user/login';
 export async function getInitialState(): Promise<{
   settings?: Partial<LayoutSettings>;
   currentUser?: API.CurrentUser;
+  systemConfig?: { title: string; logo: string; primaryColor: string; icp?: string };
   loading?: boolean;
   fetchUserInfo?: () => Promise<API.CurrentUser | undefined>;
 }> {
@@ -41,6 +40,26 @@ export async function getInitialState(): Promise<{
     }
     return undefined;
   };
+
+  // 获取系统全局配置
+  const fetchSystemConfig = async () => {
+    try {
+        const res = await fetch('/api/system/config');
+        const json = await res.json();
+        return json.data;
+    } catch (e) {
+        return defaultSettings;
+    }
+  };
+
+  const systemConfig = await fetchSystemConfig();
+  const mergedSettings = {
+    ...defaultSettings,
+    title: systemConfig?.title || defaultSettings.title,
+    logo: systemConfig?.logo || defaultSettings.logo,
+    colorPrimary: systemConfig?.primaryColor || defaultSettings.colorPrimary,
+  };
+
   // 如果不是登录页面，执行
   const { location } = history;
   if (
@@ -52,12 +71,14 @@ export async function getInitialState(): Promise<{
     return {
       fetchUserInfo,
       currentUser,
-      settings: defaultSettings as Partial<LayoutSettings>,
+      systemConfig,
+      settings: mergedSettings as Partial<LayoutSettings>,
     };
   }
   return {
     fetchUserInfo,
-    settings: defaultSettings as Partial<LayoutSettings>,
+    systemConfig,
+    settings: mergedSettings as Partial<LayoutSettings>,
   };
 }
 
@@ -78,18 +99,7 @@ export const layout: RunTimeLayoutConfig = ({
         <AvatarDropdown>{avatarChildren}</AvatarDropdown>
       ),
     },
-    headerContentRender: () => (
-      <div style={{ display: 'flex', alignItems: 'center' }}>
-        <span style={{ marginRight: 8, color: 'rgba(0,0,0,0.45)' }}>
-          当前结算月份:
-        </span>
-        <DatePicker
-          picker="month"
-          defaultValue={dayjs()}
-          style={{ width: 120 }}
-        />
-      </div>
-    ),
+    headerContentRender: false,
     waterMarkProps: {
       content: initialState?.currentUser?.name,
     },
@@ -121,14 +131,7 @@ export const layout: RunTimeLayoutConfig = ({
         width: '331px',
       },
     ],
-    links: isDevOrTest
-      ? [
-          <Link key="openapi" to="/umi/plugin/openapi" target="_blank">
-            <LinkOutlined />
-            <span>OpenAPI 文档</span>
-          </Link>,
-        ]
-      : [],
+    links: [],
     menuHeaderRender: undefined,
     // 自定义 403 页面
     // unAccessible: <div>unAccessible</div>,

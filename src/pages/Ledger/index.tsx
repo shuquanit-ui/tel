@@ -19,14 +19,14 @@ import {
   message,
 } from 'antd';
 import React, { useState } from 'react';
-import { history, useModel } from 'umi';
+import { history, useModel, useAccess } from 'umi';
 import SettlementCard from '@/components/SettlementCard';
 import UserHierarchyPopover from '@/components/UserHierarchyPopover';
 
 const Ledger: React.FC = () => {
   const { initialState } = useModel('@@initialState');
   const currentUser = initialState?.currentUser;
-  const isAdmin = currentUser?.role === 'admin';
+  const access = useAccess();
 
   const [viewMode, setViewMode] = useState<'table' | 'card'>('table');
   const [currentRow, setCurrentRow] = useState<any>();
@@ -57,7 +57,7 @@ const Ledger: React.FC = () => {
       <Row gutter={[16, 16]}>
         <Col span={24}>
           <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 16 }}>
-             {viewMode === 'card' && (
+             {viewMode === 'card' && access.canCardEntry && (
                <Button 
                  type="primary" 
                  ghost 
@@ -143,8 +143,8 @@ const Ledger: React.FC = () => {
                       }}>详情</a>
                     ];
 
-                    // 删除逻辑：仅限已完成 (settled) 或 已停机 (stopped)，且为管理员 (admin)
-                    if (isAdmin && (record.status === 'settled' || record.status === 'stopped')) {
+                    // 删除逻辑：受控于 canCardDelete，且仅限已完成 (settled) 或 已停机 (stopped)
+                    if (access.canCardDelete && (record.status === 'settled' || record.status === 'stopped')) {
                       actions.push(
                         <Popconfirm 
                           key="delete" 
@@ -163,16 +163,18 @@ const Ledger: React.FC = () => {
                 },
               ]}
               toolBarRender={() => [
-                <Button 
-                  key="add" 
-                  type="primary" 
-                  icon={<PlusOutlined />}
-                  onClick={() => history.push('/ledger/entry')}
-                >
-                  卡片录入
-                </Button>,
-                <Button key="export">导出</Button>
-              ]}
+                access.canCardEntry && (
+                  <Button 
+                    key="add" 
+                    type="primary" 
+                    icon={<PlusOutlined />}
+                    onClick={() => history.push('/ledger/entry')}
+                  >
+                    卡片录入
+                  </Button>
+                ),
+                access.canDataExport && <Button key="export" icon={<BarsOutlined />}>批量导出</Button>
+              ].filter(Boolean) as React.ReactNode[]}
             />
           ) : (
             <List

@@ -15,7 +15,7 @@ import {
   ProFormText,
   ProTable,
 } from '@ant-design/pro-components';
-import { useModel } from '@umijs/max';
+import { useAccess, useModel } from '@umijs/max';
 import { useRequest } from 'ahooks';
 import {
   Badge,
@@ -42,11 +42,11 @@ import React, { useEffect, useMemo, useState } from 'react';
 const Organization: React.FC = () => {
   const { initialState } = useModel('@@initialState');
   const currentUser = initialState?.currentUser;
-  const actions = currentUser?.permissions?.actions || [];
-
-  const canAddUser = actions.includes('user_add');
-  const canEditUser = actions.includes('user_edit');
-  const canDeleteUser = actions.includes('user_delete');
+  const access = useAccess();
+  
+  const canAddUser = access.canAgentManage;
+  const canEditUser = access.canAgentManage;
+  const canDeleteUser = access.canAgentManage;
   const isManager = currentUser?.role === 'level1' || currentUser?.role === 'admin';
 
   const [selectedKeys, setSelectedKeys] = useState<React.Key[]>([]);

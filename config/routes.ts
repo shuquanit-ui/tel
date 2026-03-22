@@ -36,16 +36,19 @@ export default [
       {
         path: '/settlement/config',
         name: '结算配置',
+        access: 'canShowSettlementConfig',
         component: './Settlement/Config',
       },
       {
         path: '/settlement/monthly',
         name: '月结对账',
+        access: 'canShowSettlementMonthly',
         component: './Settlement/Monthly',
       },
       {
         path: '/settlement/bills',
         name: '结算账单',
+        access: 'canShowSettlementBills',
         component: './Settlement/Bills',
       },
     ],
@@ -100,6 +103,11 @@ export default [
     icon: 'setting',
     access: 'canShowAdmin',
     routes: [
+      {
+        path: '/admin/system-config',
+        name: '系统配置',
+        component: './Admin/SystemConfig',
+      },
       {
         path: '/admin/role-permission',
         name: '权限配置',
