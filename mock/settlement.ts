@@ -197,4 +197,91 @@ export default {
     }
     res.json({ success: true });
   },
+
+  'GET /api/settlement/bills': (req: Request, res: Response) => {
+    // 辅助库导入假设 (实际在 umi mock 环境中推荐直接使用或 dayjs)
+    const dayjs = require('dayjs');
+    const user = getCurrentUser(req);
+    const { month = dayjs().format('YYYY-MM') } = req.query;
+    
+    const allCards = db.cards;
+    
+    if (user?.role === 'admin') {
+      const agentsMap: Record<string, any> = {};
+      
+      db.sysUsers.filter(u => u.role !== 'admin').forEach(u => {
+        agentsMap[u.name] = {
+          agentId: u.id,
+          agentName: u.name,
+          role: u.role,
+          deptName: u.deptName,
+          totalCards: 0,
+          activeCards: 0,
+          stoppedCards: 0,
+          commission: 0,
+        };
+      });
+
+      allCards.forEach(card => {
+        const recorder = card.recorderName; 
+        if (agentsMap[recorder]) {
+          agentsMap[recorder].totalCards++;
+          const st = (card.historyStatuses as any)?.[month as string];
+          if (st === 'active') {
+            agentsMap[recorder].activeCards++;
+            const template = db.templates.find(t => t.id === card.templateId);
+            const openM = dayjs(card.openDate).startOf('month');
+            const targetM = dayjs(month as string).startOf('month');
+            const diff = targetM.diff(openM, 'month');
+            
+            if (template && diff >= 0 && diff < card.totalPeriods) {
+              const allocation = diff === 0 ? template.initialAllocations : template.subsequentAllocations;
+              const roleKey = agentsMap[recorder].role === 'level2' ? 'L2' : 'L3';
+              const amount = allocation.find((a: any) => a.role === roleKey)?.amount || 10;
+              agentsMap[recorder].commission += amount;
+            }
+          } else if (st === 'stopped') {
+            agentsMap[recorder].stoppedCards++;
+          }
+        }
+      });
+
+      return res.json({ data: Object.values(agentsMap), success: true });
+    } else {
+      const myCards = allCards.filter(c => c.recorderName === user?.name);
+      let totalCommission = 0;
+      let activeCount = 0;
+      let stoppedCount = 0;
+
+      myCards.forEach(card => {
+        const st = (card.historyStatuses as any)?.[month as string];
+        if (st === 'active') {
+          activeCount++;
+          const template = db.templates.find(t => t.id === card.templateId);
+          const openM = dayjs(card.openDate).startOf('month');
+          const targetM = dayjs(month as string).startOf('month');
+          const diff = targetM.diff(openM, 'month');
+          if (template && diff >= 0 && diff < card.totalPeriods) {
+             const allocation = (diff === 0 ? template.initialAllocations : template.subsequentAllocations) as any;
+             const roleKey = user?.role === 'level2' ? 'L2' : 'L3';
+             const amount = allocation.find((a: any) => a.role === roleKey)?.amount || 10;
+             totalCommission += amount;
+          }
+        } else if (st === 'stopped') {
+          stoppedCount++;
+        }
+      });
+
+      return res.json({ 
+        data: {
+          month: month as string,
+          totalCards: myCards.length,
+          activeCount,
+          stoppedCount,
+          totalCommission,
+        }, 
+        success: true 
+      });
+    }
+  },
 };

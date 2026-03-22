@@ -43,6 +43,11 @@ export default [
         name: '月结对账',
         component: './Settlement/Monthly',
       },
+      {
+        path: '/settlement/bills',
+        name: '结算账单',
+        component: './Settlement/Bills',
+      },
     ],
   },
    {
