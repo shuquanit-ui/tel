@@ -11,6 +11,7 @@ import {
   FieldTimeOutlined,
   InteractionOutlined,
   SearchOutlined,
+  QuestionCircleOutlined,
 } from '@ant-design/icons';
 import { PageContainer, ProCard, ProTable } from '@ant-design/pro-components';
 import {
@@ -531,58 +532,32 @@ const MonthlySettlement: React.FC = () => {
   const auditColumns = [
     { title: '卡号', dataIndex: 'cardNo', width: 120, copyable: true },
     { title: '姓名', dataIndex: 'userName', width: 80 },
-    { title: '归属', dataIndex: 'belongL2', width: 100 },
     { 
-      title: '上月系统状态', 
-      dataIndex: 'status',
+      title: '当前期数', 
       width: 100,
-      valueEnum: {
-        active: { text: '在网', status: 'Success' },
-        stopped: { text: '已停机', status: 'Error' },
-        pending: { text: '进行中', status: 'Processing' },
-      }
-    },
-    { 
-      title: '当月账单状态', 
-      dataIndex: 'excelStatus',
-      width: 120,
-      render: (dom: any, record: any) => {
-        if (!record.foundInExcel) return <Tag color="red">缺录</Tag>;
-        const isActive = dom.includes('在网') || dom.includes('正') || dom.includes('active');
-        return isActive ? <Tag color="green">{dom}</Tag> : <Tag color="volcano">{dom}</Tag>;
-      }
-    },
-    { 
-      title: '当前期数进度', 
-      width: 120,
       render: (_: any, record: any) => (
-        <Space>
-          <Text>{record.currentPeriods} / {record.totalPeriods}</Text>
-          {record.totalPeriods - record.currentPeriods <= 3 && (
-            <Tag color="cyan">冲刺</Tag>
-          )}
-        </Space>
+        <Text>{record.currentPeriods} / {record.totalPeriods}</Text>
       )
     },
     {
       title: '本月核销动作',
       dataIndex: 'action',
-      width: 160,
+      width: 140,
       render: (val: any) => {
-          if (val === 'settle') return <Text type="success"><DollarOutlined /> 正常发放 (+1)</Text>;
-          if (val === 'pause') return <Text type="warning"><StopOutlined /> 暂缓</Text>;
-          if (val === 'missing') return <Text type="danger"><WarningOutlined /> 挂起</Text>;
-          return <Text>-</Text>;
+          if (val === 'settle') return <Tag color="success" icon={<DollarOutlined />}>正常发放</Tag>;
+          if (val === 'pause') return <Tag color="warning" icon={<StopOutlined />}>暂缓</Tag>;
+          if (val === 'missing') return <Tag color="error" icon={<WarningOutlined />}>挂起</Tag>;
+          return <Tag>-</Tag>;
       }
     },
     {
-      title: '预期流转态',
+      title: '预期状态',
       dataIndex: 'nextStatus',
-      width: 120,
+      width: 100,
       render: (val: any) => {
-          if (val === 'settled') return <Tag color="gold" icon={<CheckCircleOutlined />}>结档</Tag>;
-          if (val === 'active') return <Tag color="green">继续发佣</Tag>;
-          if (val === 'stopped') return <Tag color="red">停机挂起</Tag>;
+          if (val === 'settled') return <Tag color="gold">结档</Tag>;
+          if (val === 'active') return <Tag color="green">继续</Tag>;
+          if (val === 'stopped') return <Tag color="red">停机</Tag>;
           return <Tag>{val}</Tag>;
       }
     }
@@ -592,10 +567,21 @@ const MonthlySettlement: React.FC = () => {
   const renderAuditSandbox = () => (
     <>
       <Alert
-        message="月结对账指引：仅校验【未完成】状态的卡片"
-        description="系统已自动提取进行中及停机状态的存量卡片。请上传当月【运营商对账单】（支持 CSV 格式）进入状态推演。完成后真实状态及期数会自动反写至全局生命周期中。"
+        message="📋 对账流程说明"
+        description={
+          <div>
+            <p style={{ marginBottom: 8 }}>请按以下步骤完成本月对账：</p>
+            <ol style={{ marginBottom: 0, paddingLeft: 20 }}>
+              <li>选择对账月份（默认为当前月份）</li>
+              <li>下载并填写对账模板</li>
+              <li>上传填写完成的对账单</li>
+              <li>预览核销结果并确认执行</li>
+            </ol>
+          </div>
+        }
         type="info"
         showIcon
+        closable
         style={{ marginBottom: 16 }}
       />
 
@@ -715,13 +701,23 @@ const MonthlySettlement: React.FC = () => {
   const tabItems = [
     {
       key: 'sandbox',
-      label: '本月对账',
+      label: (
+        <Space>
+          <CalculatorOutlined />
+          本月对账
+          <Tag color="blue">当前任务</Tag>
+        </Space>
+      ),
       children: renderAuditSandbox(),
-      icon: <CalculatorOutlined />
     },
     {
       key: 'timeline',
-      label: '月度数据追踪',
+      label: (
+        <Space>
+          <ClockCircleOutlined />
+          月度数据追踪
+        </Space>
+      ),
       children: (
         <TimelineDashboard 
           systemData={allCards} 
@@ -730,13 +726,22 @@ const MonthlySettlement: React.FC = () => {
           onArchive={archiveMonth}
         />
       ),
-      icon: <ClockCircleOutlined />
     }
   ];
 
   return (
-    <PageContainer>
-      <Tabs defaultActiveKey="timeline" items={tabItems} size="large" />
+    <PageContainer
+      header={{
+        title: '月结对账管理',
+        subTitle: '每月 5 号前完成对账核销',
+        extra: [
+          <Button key="help" type="link" icon={<QuestionCircleOutlined />}>
+            使用帮助
+          </Button>
+        ]
+      }}
+    >
+      <Tabs defaultActiveKey="sandbox" items={tabItems} size="large" />
     </PageContainer>
   );
 };

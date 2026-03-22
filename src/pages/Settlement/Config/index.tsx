@@ -1,4 +1,4 @@
-import { CopyOutlined, DeleteOutlined, EditOutlined } from '@ant-design/icons';
+import { CopyOutlined, DeleteOutlined, EditOutlined, QuestionCircleOutlined, InfoCircleOutlined } from '@ant-design/icons';
 import type { ActionType } from '@ant-design/pro-components';
 import {
   ModalForm,
@@ -27,6 +27,7 @@ import {
   Tabs,
   Tag,
   Typography,
+  Alert,
 } from 'antd';
 import React from 'react';
 
@@ -223,12 +224,59 @@ const SettlementConfig: React.FC = () => {
   ];
 
   return (
-    <PageContainer>
+    <PageContainer
+      header={{
+        title: '结算配置管理',
+        subTitle: '配置分润规则和模板',
+        extra: [
+          <Button key="help" type="link" icon={<QuestionCircleOutlined />}>
+            配置指南
+          </Button>
+        ]
+      }}
+    >
+      {/* 配置流程说明 */}
+      <Alert
+        message="配置流程说明"
+        description={
+          <div>
+            <p style={{ marginBottom: 8 }}>请按以下顺序完成结算配置：</p>
+            <Space direction="vertical" style={{ width: '100%' }}>
+              <div>
+                <Tag color="blue">步骤 1</Tag>
+                <span>配置全局默认规则（基础规则）</span>
+              </div>
+              <div>
+                <Tag color="blue">步骤 2</Tag>
+                <span>创建结算模板（模板管理）</span>
+              </div>
+              <div>
+                <Tag color="blue">步骤 3</Tag>
+                <span>为一级部门绑定模板（部门绑定）</span>
+              </div>
+              <div>
+                <Tag color="blue">步骤 4</Tag>
+                <span>设置个人特例（可选）</span>
+              </div>
+            </Space>
+          </div>
+        }
+        type="info"
+        showIcon
+        closable
+        style={{ marginBottom: 16 }}
+      />
+      
       <Tabs
         items={[
           {
             key: 'basic',
-            label: '基础规则',
+            label: (
+              <Space>
+                <span>全局默认规则</span>
+                <InfoCircleOutlined style={{ color: '#1890ff' }} />
+              </Space>
+            ),
             children: basicRulesSection,
           },
           {
@@ -547,6 +595,9 @@ const SettlementConfig: React.FC = () => {
                               initialTotal +
                               subsequentTotal * (totalPeriods - 1);
 
+                            const profit = grandTotal - upstreamPrice;
+                            const profitRate = upstreamPrice > 0 ? ((profit / upstreamPrice) * 100).toFixed(1) : 0;
+                            
                             return (
                               <Card
                                 title="金额预览"
@@ -591,9 +642,33 @@ const SettlementConfig: React.FC = () => {
                                     <b>¥{upstreamPrice.toFixed(2)}</b>
                                   </div>
                                 </div>
+                                
                                 <div
                                   style={{
-                                    marginTop: 24,
+                                    marginTop: 16,
+                                    padding: '12px',
+                                    background: profit >= 0 ? '#f6ffed' : '#fff2e8',
+                                    borderRadius: 4,
+                                    border: `1px solid ${profit >= 0 ? '#b7eb8f' : '#ffbb96'}`,
+                                  }}
+                                >
+                                  <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
+                                    <span style={{ fontSize: 12, color: '#666' }}>预估利润</span>
+                                    <b style={{ color: profit >= 0 ? '#52c41a' : '#fa8c16' }}>
+                                      ¥{profit.toFixed(2)}
+                                    </b>
+                                  </div>
+                                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                                    <span style={{ fontSize: 12, color: '#666' }}>利润率</span>
+                                    <b style={{ color: profit >= 0 ? '#52c41a' : '#fa8c16' }}>
+                                      {profitRate}%
+                                    </b>
+                                  </div>
+                                </div>
+                                
+                                <div
+                                  style={{
+                                    marginTop: 16,
                                     paddingTop: 16,
                                     borderTop: '1px dashed #f0f0f0',
                                     color: '#8c8c8c',

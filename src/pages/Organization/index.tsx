@@ -128,6 +128,7 @@ const Organization: React.FC = () => {
       },
     },
     { title: '登录账号', dataIndex: 'account' },
+    { title: '支付宝账号', dataIndex: 'alipayAccount', render: (val: any) => val || '-' },
     {
       title: '状态',
       dataIndex: 'status',
@@ -354,12 +355,12 @@ const Organization: React.FC = () => {
       <Row gutter={24}>
         <Col xs={24} sm={24} md={8} lg={6}>
           <Card
-            title="组织与结构"
+            title="组织结构"
             style={{ height: 'calc(100vh - 180px)', overflowY: 'auto' }}
           >
             <Input
               prefix={<SearchOutlined />}
-              placeholder="搜索部门"
+              placeholder="搜索部门或团队"
               style={{ marginBottom: 16 }}
             />
             {deptsLoading ? (
@@ -383,12 +384,29 @@ const Organization: React.FC = () => {
             bodyStyle={{ padding: 0 }}
             style={{ height: 'calc(100vh - 180px)', overflowY: 'auto' }}
           >
+            {/* 筛选提示标签 */}
+            {selectedNodeData && selectedNodeData._type !== 'all' && (
+              <div style={{ padding: '12px 24px', background: '#e6f7ff', borderBottom: '1px solid #91d5ff' }}>
+                <Space>
+                  <Tag color="blue" closable onClose={() => {
+                    setSelectedKeys(['all']);
+                    setSelectedNodeData({ _type: 'all', name: '全部' });
+                  }}>
+                    当前筛选：{selectedNodeData.name}
+                  </Tag>
+                  <Typography.Text type="secondary">
+                    显示 {selectedNodeData._type === 'dept' ? '部门' : '团队'} 下的所有成员
+                  </Typography.Text>
+                </Space>
+              </div>
+            )}
+            
             <Tabs
               activeKey={activeTab}
               onChange={setActiveTab}
               items={[
-                { key: 'users', label: '账号管理（全量名单）' },
                 { key: 'details', label: '节点详情与看板' },
+                { key: 'users', label: '账号管理（全量名单）' },
               ]}
               style={{ padding: '0 24px' }}
             />
@@ -636,6 +654,27 @@ const Organization: React.FC = () => {
                         }
                       ]} 
                     />
+                    <ProFormText 
+                      name="alipayAccount" 
+                      label="支付宝账号" 
+                      placeholder="用于结算打款"
+                      rules={[
+                        {
+                          validator: async (_, value) => {
+                            if (!value) return; // 非必填，为空时跳过验证
+                            
+                            // 手机号格式验证
+                            const phoneRegex = /^1[3-9]\d{9}$/;
+                            // 邮箱格式验证
+                            const emailRegex = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
+                            
+                            if (!phoneRegex.test(value) && !emailRegex.test(value)) {
+                              throw new Error('请输入有效的手机号或邮箱');
+                            }
+                          }
+                        }
+                      ]}
+                    />
                     {!currentRow && (
                       <ProFormText.Password
                         name="password"
@@ -662,6 +701,7 @@ const Organization: React.FC = () => {
       >
         <Descriptions column={1} style={{ marginBottom: 24 }}>
           <Descriptions.Item label="账号">{statsUser?.account}</Descriptions.Item>
+          <Descriptions.Item label="支付宝账号">{statsUser?.alipayAccount || '未配置'}</Descriptions.Item>
           <Descriptions.Item label="部门">{statsUser?.deptName}</Descriptions.Item>
           <Descriptions.Item label="团队">{statsUser?.teamName}</Descriptions.Item>
           <Descriptions.Item label="角色">{statsUser?.role}</Descriptions.Item>
@@ -685,6 +725,48 @@ const Organization: React.FC = () => {
           </Col>
         </Row>
       </Modal>
+
+      <ModalForm
+        title={`修改${selectedNodeData?._type === 'dept' ? '部门' : '团队'}名称`}
+        open={editNodeVisible}
+        onOpenChange={setEditNodeVisible}
+        modalProps={{ destroyOnClose: true }}
+        onFinish={async (values) => {
+          const nodeType = selectedNodeData._type;
+          const endpoint = nodeType === 'dept' ? '/api/departments' : '/api/teams';
+          
+          try {
+            await fetch(`${endpoint}/${selectedNodeData.id}`, {
+              method: 'PUT',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ name: values.name }),
+            });
+            
+            message.success(`${nodeType === 'dept' ? '部门' : '团队'}名称修改成功`);
+            
+            // 更新本地状态
+            setSelectedNodeData({ ...selectedNodeData, name: values.name });
+            refreshDepts();
+            setEditNodeVisible(false);
+            return true;
+          } catch (e) {
+            message.error('修改失败');
+            return false;
+          }
+        }}
+      >
+        <ProFormText
+          name="name"
+          label={`${selectedNodeData?._type === 'dept' ? '部门' : '团队'}名称`}
+          initialValue={selectedNodeData?.name}
+          rules={[
+            { required: true, message: '请输入名称' },
+            { min: 2, message: '名称至少2个字符' },
+            { max: 20, message: '名称最多20个字符' }
+          ]}
+          placeholder={`请输入新的${selectedNodeData?._type === 'dept' ? '部门' : '团队'}名称`}
+        />
+      </ModalForm>
     </PageContainer>
   );
 };

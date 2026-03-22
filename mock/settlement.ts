@@ -149,14 +149,66 @@ export default {
   'GET /api/workbench/stats': (req: Request, res: Response) => {
     const user = getCurrentUser(req);
     // 模拟不同角色的统计数据表现差异
-    const baseStats = { pendingTemplates: 12, pendingStopCards: 5, pendingReturns: 8, monthlyAmount: 123456.78 };
+    const baseStats = { pendingTemplates: 12, pendingStopCards: 5, pendingReturns: 8, monthlyAmount: 123456.78, monthlyCards: 45 };
     if (user?.role === 'level2') {
-       res.json({ data: { ...baseStats, monthlyAmount: 45678.90 }, success: true });
+       res.json({ data: { ...baseStats, monthlyAmount: 45678.90, monthlyCards: 32 }, success: true });
     } else if (user?.role === 'level3') {
-       res.json({ data: { ...baseStats, monthlyAmount: 1234.56 }, success: true });
+       res.json({ data: { ...baseStats, monthlyAmount: 1234.56, monthlyCards: 12 }, success: true });
     } else {
        res.json({ data: baseStats, success: true });
     }
+  },
+
+  // 工作台待办事项
+  'GET /api/workbench/todos': (req: Request, res: Response) => {
+    const user = getCurrentUser(req);
+    const todos = [
+      {
+        id: '1',
+        title: '2026-02月度结算待处理',
+        description: '还有5个代理商未完成结算',
+        priority: 'high',
+        link: '/settlement/bills',
+      },
+      {
+        id: '2',
+        title: '待绑定结算模板',
+        description: '12个代理商未绑定结算模板',
+        priority: 'normal',
+        link: '/settlement/config',
+      },
+      {
+        id: '3',
+        title: '异常卡片待处理',
+        description: '5张卡片状态异常需要跟进',
+        priority: 'high',
+        link: '/ledger/list',
+      },
+    ];
+    res.json({ data: todos, success: true });
+  },
+
+  // 工作台收益统计
+  'GET /api/workbench/earnings': (req: Request, res: Response) => {
+    const user = getCurrentUser(req);
+    const earnings = {
+      currentMonth: 3456.78,
+      totalEarnings: 45678.90,
+      currentMonthCards: 34,
+      lastMonth: 3123.45,
+      avgMonth: 3800.50,
+      ranking: 5,
+      growthRate: 10.7,
+    };
+    
+    // 根据用户角色调整数据
+    if (user?.role === 'level2') {
+      earnings.ranking = 3;
+      earnings.currentMonth = 8900.50;
+      earnings.growthRate = 15.3;
+    }
+    
+    res.json({ data: earnings, success: true });
   },
 
   // 用户层级追溯
@@ -234,8 +286,10 @@ export default {
           agentName: u.name,
           role: u.role,
           deptName: u.role === 'level1' ? u.deptName : u.teamName,
+          alipayAccount: u.alipayAccount || null,
           totalCards: 0,
           activeCards: 0,
+          stoppedCards: 0,
           abnormalCards: 0,
           commission: 0,
           settleStatus: settledList.includes(u.id) ? 'settled' : 'pending',
@@ -371,6 +425,8 @@ export default {
             totalCards: 3,
             settleCards: 3,
             activeCount: isArchived ? 3 : 1,
+            abnormalCount: isArchived ? 0 : (m === '2026-03' ? 1 : 0),
+            pendingAgentCount: isArchived ? 0 : (m === dayjs().format('YYYY-MM') ? 2 : 0),
             completedCount: isArchived ? 3 : 0,
             unuploadedCount: m === '2026-03' ? 2 : 0,
             status: isArchived ? 'archived' : 'processing',

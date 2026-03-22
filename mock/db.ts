@@ -56,6 +56,7 @@ export const db = {
         '2025-12': 'stopped',
         '2026-01': 'active',
         '2026-02': 'active',
+        '2026-03': 'active',
       },
       settlementCycles: [
         { period: 1, amount: 5.8, status: 'stopped', date: '2025-09-21' },
@@ -84,6 +85,7 @@ export const db = {
         '2025-12': 'active',
         '2026-01': 'active',
         '2026-02': 'active',
+        '2026-03': 'active',
       },
       settlementCycles: [
         { period: 1, amount: 11.6, status: 'settled', date: '2025-11-15' },

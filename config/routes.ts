@@ -21,6 +21,13 @@ export default [
     component: './Workbench',
   },
   {
+    path: '/ranking',
+    name: '团队排名',
+    icon: 'team',
+    component: './Ranking',
+    hideInMenu: true,
+  },
+  {
     path: '/organization',
     name: '组织管理',
     icon: 'team',
@@ -112,6 +119,16 @@ export default [
         path: '/admin/role-permission',
         name: '权限配置',
         component: './Admin/RolePermission',
+      },
+      {
+        path: '/admin/ranking-config',
+        name: '排名配置',
+        component: './Admin/RankingConfig',
+      },
+      {
+        path: '/admin/ranking-view',
+        name: '团队排名',
+        component: './Ranking',
       },
       {
         path: '/admin/sub-page',
