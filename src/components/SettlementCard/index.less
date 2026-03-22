@@ -1,0 +1,128 @@
+.settlementCard {
+  border-radius: 8px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.05);
+  margin-bottom: 12px;
+  overflow: hidden;
+  transition: all 0.3s cubic-bezier(0.12, 0.4, 0.29, 1.46);
+  border: 1px solid #f0f0f0;
+  background: #fff;
+
+  &:hover {
+    border-color: #1677ff;
+    box-shadow: 0 6px 16px rgba(18, 110, 238, 0.1);
+    transform: translateY(-1px);
+  }
+
+  :global {
+    .ant-card-body {
+      padding: 12px 20px;
+    }
+  }
+}
+
+.cardHeader {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  
+  @media (max-width: 1200px) {
+    flex-wrap: wrap;
+  }
+}
+
+.titleSection {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 220px;
+}
+
+.businessInfo {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 280px;
+  color: #595959;
+}
+
+.headerDivider {
+  height: 24px;
+  background: #f0f0f0;
+  @media (max-width: 1200px) {
+    display: none;
+  }
+}
+
+.metricsGrid {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  flex: 1;
+
+  .metricItem {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    
+    .label {
+      font-size: 11px;
+      color: #bfbfbf;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+    }
+    
+    .value {
+      font-size: 14px;
+      font-weight: 600;
+      color: #262626;
+      white-space: nowrap;
+    }
+
+    .highlight {
+      color: #ff4d4f;
+    }
+  }
+}
+
+.priceAndAction {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  min-width: fit-content;
+
+  .priceBox {
+    text-align: right;
+  }
+
+  .detailLink {
+    font-size: 14px;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    color: #1677ff;
+    
+    &:hover {
+      opacity: 0.8;
+    }
+  }
+}
+
+.expandSection {
+  margin-top: 16px;
+  padding: 16px;
+  background: #fafafa;
+  border-radius: 8px;
+  border: 1px solid #f0f0f0;
+}
+
+.timelineAmount {
+  font-weight: 600;
+  color: #1890ff;
+  margin-left: 8px;
+}
+
+.timelineDate {
+  font-size: 12px;
+  color: #bfbfbf;
+  margin-left: 12px;
+}

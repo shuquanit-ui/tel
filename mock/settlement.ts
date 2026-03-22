@@ -1,4 +1,6 @@
 import { Request, Response } from 'express';
+import { db } from './db';
+import { getCurrentAccount } from './_session';
 
 const waitTime = (time: number = 100) => {
   return new Promise((resolve) => {
@@ -8,81 +10,22 @@ const waitTime = (time: number = 100) => {
   });
 };
 
-let departments = [
-  { 
-    id: 'd1', 
-    name: '华东大区', 
-    managerId: '9', 
-    managerName: '马云飞', 
-    teamCount: 2, 
-    memberCount: 15, 
-    activeCount: 15, 
-    currentTemplateId: 't1',
-    teams: [
-      { id: 't1-1', name: '上海一团', leaderId: '1', leaderName: '林怀荣', members: ['刘海斌', '维尼熊'] },
-      { id: 't1-2', name: '杭州二团', leaderId: '2', leaderName: 'Bin', members: ['石夫党'] },
-    ]
-  },
-];
-
-let templates = [
-  {
-    id: 't1',
-    name: '标准开卡佣金套餐',
-    scope: 'dept',
-    totalPeriods: 12,
-    upstreamPrice: 100,
-    includeBroadband: true,
-    initialAllocations: [
-      { role: 'L3', amount: 50 },
-      { role: 'L2', amount: 30 }
-    ],
-    subsequentAllocations: [
-      { role: 'L3', amount: 5 },
-      { role: 'L2', amount: 2 }
-    ]
-  },
-  {
-    id: 't2',
-    name: '二级总代渠道特别包',
-    scope: 'dept',
-    totalPeriods: 6,
-    upstreamPrice: 150,
-    includeBroadband: false,
-    initialAllocations: [
-      { role: 'L2', amount: 80 }
-    ],
-    subsequentAllocations: [
-      { role: 'L2', amount: 10 }
-    ]
-  },
-  {
-    id: 't3',
-    name: '海斌个人专属返佣',
-    scope: 'personal',
-    totalPeriods: 24,
-    upstreamPrice: 80,
-    includeBroadband: true,
-    initialAllocations: [
-      { role: 'L3', amount: 120 }
-    ],
-    subsequentAllocations: [
-      { role: 'L3', amount: 15 }
-    ]
-  }
-];
-
-let personalOverrides = [
-  { id: 'po1', userName: '刘海斌', templateName: '海斌个人专属返佣' }
-];
+const getCurrentUser = (req: Request) => db.sysUsers.find(u => u.account === getCurrentAccount(req));
 
 export default {
   // 部门管理
   'GET /api/departments': (req: Request, res: Response) => {
-    res.json({
-      data: departments,
-      success: true,
-    });
+    const user = getCurrentUser(req);
+    let data = db.departments;
+    if (user?.role === 'level2') {
+      data = db.departments.map(d => ({
+        ...d,
+        teams: d.teams.filter(t => t.leaderId === user.id)
+      })).filter(d => d.teams.length > 0);
+    } else if (user?.role === 'level3') {
+       data = [];
+    }
+    res.json({ data, success: true });
   },
 
   'POST /api/departments': (req: Request, res: Response) => {
@@ -96,23 +39,28 @@ export default {
       memberCount: 1,
       activeCount: 1,
       currentTemplateId: '尚未配置',
+      monthCards: 0,
+      yearCards: 0,
+      totalCards: 0,
       teams: []
     };
-    departments.push(newDept);
+    db.departments.push(newDept);
     res.json({ success: true, data: newDept });
   },
 
   'POST /api/teams': (req: Request, res: Response) => {
     const { managerId, name, leaderId, leaderName } = req.body;
-    // Auto-associate by looking for the department headed by managerId
-    const targetDept = departments.find(d => d.managerId === managerId);
+    const targetDept = db.departments.find(d => d.managerId === managerId);
     if (targetDept) {
-       targetDept.teams.push({
-         id: `t${Date.now()}`,
-         name,
-         leaderId,
-         leaderName,
-         members: []
+       targetDept.teams.push({ 
+         id: `t${Date.now()}`, 
+         name, 
+         leaderId, 
+         leaderName, 
+         members: [],
+         monthCards: 0,
+         yearCards: 0,
+         totalCards: 0,
        });
        targetDept.teamCount++;
        targetDept.memberCount++;
@@ -120,90 +68,122 @@ export default {
     res.json({ success: true });
   },
 
-  'POST /api/members': (req: Request, res: Response) => {
-    const { leaderId, memberName } = req.body;
-    // Auto-associate member to the team headed by leaderId
-    departments.forEach(d => {
-       const team = d.teams.find(t => t.leaderId === leaderId);
-       if (team) {
-         team.members.push(memberName);
-         d.memberCount++;
-       }
-    });
-    res.json({ success: true });
-  },
-
   // 卡片台账
   'GET /api/cards': (req: Request, res: Response) => {
-    res.json({
-      data: [
-        { id: 'c1', cardNo: '13800138000', userName: '刘海斌', idCard: '440101***', openDate: '2024-03-01', hasBroadband: true, recorderName: '林怀荣', belongL1: '华东大区', belongL2: '上海团队', belongL3: '浦东', status: 'active' },
-        { id: 'c2', cardNo: '13912345678', userName: '维尼熊', idCard: '440101***', openDate: '2024-03-15', hasBroadband: false, recorderName: 'Bin', belongL1: '华东大区', belongL2: '上海团队', belongL3: '徐汇', status: 'active' },
-      ],
-      success: true,
-    });
+    const user = getCurrentUser(req);
+    const { userName: searchName } = req.query;
+    let data = db.cards;
+    
+    // 权限过滤
+    if (user?.role === 'level2') {
+      data = db.cards.filter(c => c.belongL2 === user.teamName);
+    } else if (user?.role === 'level3') {
+      data = db.cards.filter(c => (c.userName === user.name || c.recorderName === user.name));
+    }
+
+    // 搜索过滤
+    if (searchName) {
+       data = data.filter(c => c.userName.includes(searchName as string) || c.recorderName?.includes(searchName as string));
+    }
+
+    res.json({ data, success: true });
+  },
+
+  'DELETE /api/cards/:id': (req: Request, res: Response) => {
+    const { id } = req.params;
+    const user = db.sysUsers.find(u => u.account === getCurrentAccount(req));
+    const cardIndex = db.cards.findIndex(c => c.id === id);
+    if (cardIndex > -1) {
+      const card = db.cards[cardIndex];
+      db.cards.splice(cardIndex, 1);
+      // 写入审计日志
+      db.auditLogs.unshift({
+        id: `del_${Date.now()}`,
+        type: 'card', 
+        action: '物理删除卡片',
+        target: `卡号: ${card.cardNo}`,
+        targetId: id as string,
+        operator: user?.name || '管理员',
+        result: '成功',
+        time: new Date().toLocaleString(),
+      });
+      res.json({ success: true });
+    } else {
+      res.status(404).json({ success: false });
+    }
   },
 
   // 结算规则与模板
   'GET /api/settings/commission-rules': (req: Request, res: Response) => {
-    res.json({
-      data: { firstCommissionAge: 3, depositReleaseAge: 6 },
-      success: true,
-    });
+    res.json({ data: { firstCommissionAge: 3, depositReleaseAge: 6 }, success: true });
   },
 
   'PUT /api/departments/:id/template': (req: Request, res: Response) => {
     const { id } = req.params;
     const { currentTemplateId } = req.body;
-    const dept = departments.find(d => d.id === id);
+    const dept = db.departments.find(d => d.id === id);
     if (dept) dept.currentTemplateId = currentTemplateId;
     res.json({ success: true });
   },
   'GET /api/settings/personal-overrides': (req: Request, res: Response) => {
-    res.json({ success: true, data: personalOverrides, total: personalOverrides.length });
-  },
-  'POST /api/settings/personal-overrides': (req: Request, res: Response) => {
-    personalOverrides.unshift({ id: `po${Date.now()}`, ...req.body });
-    res.json({ success: true });
-  },
-  'PUT /api/settings/personal-overrides/:id': (req: Request, res: Response) => {
-    const { id } = req.params;
-    const index = personalOverrides.findIndex(p => p.id === id);
-    if (index > -1) personalOverrides[index] = { ...personalOverrides[index], ...req.body };
-    res.json({ success: true });
-  },
-  'DELETE /api/settings/personal-overrides/:id': (req: Request, res: Response) => {
-    const { id } = req.params;
-    personalOverrides = personalOverrides.filter(p => p.id !== id);
-    res.json({ success: true });
+    res.json({ success: true, data: db.personalOverrides, total: db.personalOverrides.length });
   },
   'GET /api/settings/settlement-templates': (req: Request, res: Response) => {
-    res.json({
-      data: templates,
-      success: true,
-    });
+    res.json({ data: db.templates, success: true });
   },
 
   // 审计日志
   'GET /api/audit/logs': (req: Request, res: Response) => {
+    const { type } = req.query;
+    let data = db.auditLogs;
+    if (type) {
+       data = db.auditLogs.filter(l => l.type === type);
+    }
     res.json({
-      data: [
-        { id: 'l1', action: '修改规则', target: '结算配置', targetId: 'rule_1', operator: 'Admin', result: '成功', time: '2024-03-21 12:00:00' },
-      ],
+      data,
       success: true,
     });
   },
 
   // 工作台统计
   'GET /api/workbench/stats': (req: Request, res: Response) => {
-    res.json({
-      data: {
-        pendingTemplates: 12,
-        pendingStopCards: 5,
-        pendingReturns: 8,
-        monthlyAmount: 123456.78,
-      },
+    const user = getCurrentUser(req);
+    // 模拟不同角色的统计数据表现差异
+    const baseStats = { pendingTemplates: 12, pendingStopCards: 5, pendingReturns: 8, monthlyAmount: 123456.78 };
+    if (user?.role === 'level2') {
+       res.json({ data: { ...baseStats, monthlyAmount: 45678.90 }, success: true });
+    } else if (user?.role === 'level3') {
+       res.json({ data: { ...baseStats, monthlyAmount: 1234.56 }, success: true });
+    } else {
+       res.json({ data: baseStats, success: true });
+    }
+  },
+
+  // 用户层级追溯
+  'GET /api/users/hierarchy': (req: Request, res: Response) => {
+    const { name } = req.query;
+    const user = db.sysUsers.find(u => u.name === name);
+    if (!user) {
+      return res.json({ success: false, message: '用户不存在' });
+    }
+
+    // 构建层级链 (L1 -> L2 -> Team -> Self)
+    const hierarchy = [];
+    if (user.parentL1 && user.parentL1 !== '董事会' && user.parentL1 !== '系统') {
+      hierarchy.push({ label: '一级主管', name: user.parentL1 });
+    }
+    if (user.parentL2 && user.parentL2 !== user.name) {
+      hierarchy.push({ label: '二级主管', name: user.parentL2 });
+    }
+    hierarchy.push({ label: '所属核心团队', name: user.teamName });
+    hierarchy.push({ label: '本人', name: user.name, role: user.role });
+
+    return res.json({
       success: true,
+      data: {
+        ...user,
+        hierarchy,
+      }
     });
   },
 };

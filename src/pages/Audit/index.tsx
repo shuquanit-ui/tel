@@ -6,8 +6,11 @@ import {
 } from '@ant-design/pro-components';
 import { Button, Card, Descriptions, Divider, Space, Tabs, Tag } from 'antd';
 import React, { useState } from 'react';
+import { useLocation } from 'umi';
 
 const Audit: React.FC = () => {
+  const { pathname } = useLocation();
+  const isCardLog = pathname === '/audit/cards';
   const [activeBatch, setActiveBatch] = useState<any>(null);
 
   const logColumns = [
@@ -38,76 +41,89 @@ const Audit: React.FC = () => {
     { title: '执行人', dataIndex: 'operator' },
     {
       title: '操作',
-      render: (_, record: any) => (
+      render: (_: any, record: any) => (
         <a onClick={() => setActiveBatch(record)}>查看详情</a>
       ),
     },
   ];
 
   return (
-    <PageContainer>
-      <Tabs
-        items={[
-          {
-            key: 'logs',
-            label: '操作日志',
-            children: (
-              <ProTable
-                headerTitle="全局操作日志"
-                rowKey="id"
-                request={async () => ({
-                  data: [
-                    {
-                      id: '1',
-                      action: '修改模板',
-                      target: '结算配置',
-                      targetId: 'T1',
-                      operator: '管理员',
-                      result: '成功',
-                      time: Date.now(),
-                    },
-                  ],
-                  success: true,
-                })}
-                columns={logColumns as any}
-              />
-            ),
-          },
-          {
-            key: 'batches',
-            label: '核销批次',
-            children: (
-              <ProTable
-                headerTitle="历史核销批次"
-                rowKey="id"
-                request={async () => ({
-                  data: [
-                    {
-                      id: 'B202403',
-                      month: '2024-03',
-                      status: 'success',
-                      amount: 15600,
-                      operator: '周七',
-                    },
-                  ],
-                  success: true,
-                })}
-                columns={batchColumns as any}
-              />
-            ),
-          },
-          {
-            key: 'rule_snapshots',
-            label: '规则快照',
-            children: <Card bordered={false}>快照列表开发中...</Card>,
-          },
-          {
-            key: 'org_snapshots',
-            label: '组织快照',
-            children: <Card bordered={false}>历史架构查询中...</Card>,
-          },
-        ]}
-      />
+    <PageContainer title={isCardLog ? '卡片生命周期专项审计' : '业务操作与核销审计'}>
+      {isCardLog ? (
+        <ProTable
+          headerTitle="卡片变更专项追溯"
+          rowKey="id"
+          request={async () => {
+            const res = await fetch('/api/audit/logs?type=card');
+            return res.json();
+          }}
+          columns={[
+            { title: '变更动作', dataIndex: 'action' },
+            { title: '卡号详情', dataIndex: 'target' },
+            { title: '业务主键', dataIndex: 'targetId' },
+            { title: '执行人', dataIndex: 'operator' },
+            { title: '处理时间', dataIndex: 'time', valueType: 'dateTime' },
+            {
+              title: '存证结果',
+              dataIndex: 'result',
+              render: (t: string) => <Tag color="orange">{t}</Tag>,
+            },
+          ] as any}
+        />
+      ) : (
+        <Tabs
+          items={[
+            {
+              key: 'logs',
+              label: '系统操作日志',
+              children: (
+                <ProTable
+                  headerTitle="全局业务动作记录"
+                  rowKey="id"
+                  request={async () => {
+                    const res = await fetch('/api/audit/logs?type=business');
+                    return res.json();
+                  }}
+                  columns={logColumns as any}
+                />
+              ),
+            },
+            {
+              key: 'batches',
+              label: '核销批次审计',
+              children: (
+                <ProTable
+                  headerTitle="历史核销波次一览"
+                  rowKey="id"
+                  request={async () => ({
+                    data: [
+                      {
+                        id: 'B202603',
+                        month: '2026-03',
+                        status: 'success',
+                        amount: 15600,
+                        operator: '管理员',
+                      },
+                    ],
+                    success: true,
+                  })}
+                  columns={batchColumns as any}
+                />
+              ),
+            },
+            {
+              key: 'rule_snapshots',
+              label: '规则快照',
+              children: <Card bordered={false}>全局结算逻辑历史版本追踪中...</Card>,
+            },
+            {
+              key: 'org_snapshots',
+              label: '组织快照',
+              children: <Card bordered={false}>历史组织架构生命周期查询中...</Card>,
+            },
+          ]}
+        />
+      )}
 
       <DrawerForm
         open={!!activeBatch}

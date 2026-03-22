@@ -18,6 +18,11 @@ declare namespace API {
     };
     address?: string;
     phone?: string;
+    role?: string;
+    permissions?: {
+      menus: string[];
+      actions: string[];
+    };
   };
 
   /** 组织成员 */

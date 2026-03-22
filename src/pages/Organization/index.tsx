@@ -15,6 +15,7 @@ import {
   ProFormText,
   ProTable,
 } from '@ant-design/pro-components';
+import { useModel } from '@umijs/max';
 import { useRequest } from 'ahooks';
 import {
   Badge,
@@ -34,15 +35,25 @@ import {
   Tabs,
   Tag,
   Tree,
+  Typography,
 } from 'antd';
 import React, { useEffect, useMemo, useState } from 'react';
 
 const Organization: React.FC = () => {
+  const { initialState } = useModel('@@initialState');
+  const currentUser = initialState?.currentUser;
+  const actions = currentUser?.permissions?.actions || [];
+
+  const canAddUser = actions.includes('user_add');
+  const canEditUser = actions.includes('user_edit');
+  const canDeleteUser = actions.includes('user_delete');
+  const isManager = currentUser?.role === 'level1' || currentUser?.role === 'admin';
+
   const [selectedKeys, setSelectedKeys] = useState<React.Key[]>([]);
   const [selectedNodeData, setSelectedNodeData] = useState<any>(null);
   const [activeTab, setActiveTab] = useState('users');
 
-  const actionRef = React.useRef<ActionType>();
+  const actionRef = React.useRef<ActionType>(null);
   const [modalVisible, setModalVisible] = useState(false);
   const [currentRow, setCurrentRow] = useState<any>(null);
   const [statsModalVisible, setStatsModalVisible] = useState(false);
@@ -104,7 +115,7 @@ const Organization: React.FC = () => {
     }
   };
 
-  // 恢复原始的用户表格配置！
+  // 用户表格配置
   const columns = [
     { title: '姓名', dataIndex: 'name' },
     {
@@ -142,29 +153,39 @@ const Organization: React.FC = () => {
         >
           查看
         </a>,
-        <a
-          key="edit"
-          onClick={() => {
-            setCurrentRow(record);
-            setModalVisible(true);
-          }}
-        >
-          编辑
-        </a>,
-        <Popconfirm
-          key="delete"
-          title="确定要删除该账户吗？"
-          onConfirm={async () => {
-            await fetch(`/api/users/${record.id}`, { method: 'DELETE' });
-            message.success('删除成功（模拟）');
-            actionRef.current?.reload();
-          }}
-        >
-          <a style={{ color: 'red' }}>删除</a>
-        </Popconfirm>,
-      ],
+        canEditUser && (
+          <a
+            key="edit"
+            onClick={() => {
+              setCurrentRow(record);
+              setModalVisible(true);
+            }}
+          >
+            编辑
+          </a>
+        ),
+        canDeleteUser && (
+          <Popconfirm
+            key="delete"
+            title="确定要删除该账户吗？"
+            onConfirm={async () => {
+              await fetch(`/api/users/${record.id}`, { method: 'DELETE' });
+              message.success('删除成功（模拟）');
+              actionRef.current?.reload();
+            }}
+          >
+            <a style={{ color: 'red' }}>删除</a>
+          </Popconfirm>
+        ),
+      ].filter(Boolean),
     },
   ];
+
+  // 获取全量用户数据用于表单预览
+  const { data: allUsers } = useRequest(async () => {
+    const res = await fetch('/api/users');
+    return res.json();
+  });
 
   // 部门/团队的详情看板面板
   const renderDetailCard = () => {
@@ -185,14 +206,16 @@ const Organization: React.FC = () => {
             <Space>
               <ApartmentOutlined style={{ color: '#1677FF' }} />
               <span>部门档案: {selectedNodeData.name}</span>
-              <Button
-                type="link"
-                icon={<EditOutlined />}
-                size="small"
-                onClick={() => setEditNodeVisible(true)}
-              >
-                修改名称
-              </Button>
+              {canEditUser && (
+                <Button
+                  type="link"
+                  icon={<EditOutlined />}
+                  size="small"
+                  onClick={() => setEditNodeVisible(true)}
+                >
+                  修改名称
+                </Button>
+              )}
             </Space>
           }
         >
@@ -238,37 +261,22 @@ const Organization: React.FC = () => {
                 />
               </Card>
             </Col>
+          </Row>
+          <Divider dashed style={{ margin: '16px 0' }} />
+          <Row gutter={[16, 16]}>
             <Col span={8}>
-              <Card
-                size="small"
-                style={{ background: '#f9f0ff', border: 'none' }}
-              >
-                <Statistic
-                  title="本月开卡量"
-                  value={selectedNodeData.monthCards || 128}
-                />
+              <Card size="small" style={{ background: '#e6f4ff', border: 'none' }}>
+                <Statistic title="本月开卡量" value={selectedNodeData.monthCards} valueStyle={{ color: '#1677FF' }} />
               </Card>
             </Col>
             <Col span={8}>
-              <Card
-                size="small"
-                style={{ background: '#f0f5ff', border: 'none' }}
-              >
-                <Statistic
-                  title="本年度开卡量"
-                  value={selectedNodeData.yearCards || 1580}
-                />
+              <Card size="small" style={{ background: '#f6ffed', border: 'none' }}>
+                <Statistic title="年度累计" value={selectedNodeData.yearCards} />
               </Card>
             </Col>
             <Col span={8}>
-              <Card
-                size="small"
-                style={{ background: '#fff1f0', border: 'none' }}
-              >
-                <Statistic
-                  title="总开卡量"
-                  value={selectedNodeData.totalCards || 3560}
-                />
+              <Card size="small" style={{ background: '#fff7e6', border: 'none' }}>
+                <Statistic title="历史总计" value={selectedNodeData.totalCards} />
               </Card>
             </Col>
           </Row>
@@ -283,14 +291,16 @@ const Organization: React.FC = () => {
             <Space>
               <TeamOutlined style={{ color: '#fa8c16' }} />
               <span>团队档案: {selectedNodeData.name}</span>
-              <Button
-                type="link"
-                icon={<EditOutlined />}
-                size="small"
-                onClick={() => setEditNodeVisible(true)}
-              >
-                修改名称
-              </Button>
+              {canEditUser && (
+                <Button
+                  type="link"
+                  icon={<EditOutlined />}
+                  size="small"
+                  onClick={() => setEditNodeVisible(true)}
+                >
+                  修改名称
+                </Button>
+              )}
             </Space>
           }
         >
@@ -302,38 +312,20 @@ const Organization: React.FC = () => {
               <Tag color="blue">{selectedNodeData._parentManagerName}</Tag>
             </Descriptions.Item>
           </Descriptions>
-          <Row gutter={[16, 16]}>
+          <Row gutter={[16, 16]} style={{ marginBottom: 24 }}>
             <Col span={8}>
-              <Card
-                size="small"
-                style={{ background: '#f9f0ff', border: 'none' }}
-              >
-                <Statistic
-                  title="本月开卡量"
-                  value={selectedNodeData.monthCards || 45}
-                />
+              <Card size="small" style={{ background: '#e6f4ff', border: 'none' }}>
+                <Statistic title="本月开卡量" value={selectedNodeData.monthCards} valueStyle={{ color: '#1677FF' }} />
               </Card>
             </Col>
             <Col span={8}>
-              <Card
-                size="small"
-                style={{ background: '#f0f5ff', border: 'none' }}
-              >
-                <Statistic
-                  title="本年度开卡量"
-                  value={selectedNodeData.yearCards || 320}
-                />
+              <Card size="small" style={{ background: '#f6ffed', border: 'none' }}>
+                <Statistic title="年度累计" value={selectedNodeData.yearCards} />
               </Card>
             </Col>
             <Col span={8}>
-              <Card
-                size="small"
-                style={{ background: '#fff1f0', border: 'none' }}
-              >
-                <Statistic
-                  title="总开卡量"
-                  value={selectedNodeData.totalCards || 890}
-                />
+              <Card size="small" style={{ background: '#fff7e6', border: 'none' }}>
+                <Statistic title="历史总计" value={selectedNodeData.totalCards} />
               </Card>
             </Col>
           </Row>
@@ -451,18 +443,20 @@ const Organization: React.FC = () => {
                       };
                     }}
                     toolBarRender={() => [
-                      <Button
-                        key="add"
-                        type="primary"
-                        icon={<PlusOutlined />}
-                        onClick={() => {
-                          setCurrentRow(null);
-                          setModalVisible(true);
-                        }}
-                      >
-                        新建用户
-                      </Button>,
-                    ]}
+                      canAddUser && (
+                        <Button
+                          key="add"
+                          type="primary"
+                          icon={<PlusOutlined />}
+                          onClick={() => {
+                            setCurrentRow(null);
+                            setModalVisible(true);
+                          }}
+                        >
+                          新建用户
+                        </Button>
+                      ),
+                    ].filter(Boolean)}
                   />
                   <ModalForm
                     key="account-modal"
@@ -472,7 +466,6 @@ const Organization: React.FC = () => {
                     initialValues={currentRow || {}}
                     modalProps={{ destroyOnClose: true }}
                     onFinish={async (values) => {
-                      console.log(values);
                       if (!currentRow) {
                         const newUserId = `u${Date.now()}`;
                         await fetch('/api/users', {
@@ -502,15 +495,6 @@ const Organization: React.FC = () => {
                               leaderName: values.name,
                             }),
                           });
-                        } else if (values.role === 'level3') {
-                          await fetch('/api/members', {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({
-                              leaderId: values.parentId,
-                              memberName: values.name,
-                            }),
-                          });
                         }
 
                         let msg = '新建账户成功（模拟）';
@@ -536,210 +520,122 @@ const Organization: React.FC = () => {
                     <ProFormText
                       name="name"
                       label="姓名"
-                      rules={[{ required: true }]}
+                      rules={[
+                        { required: true, message: '请输入姓名' },
+                        {
+                          validator: async (_, value) => {
+                            if (value && allUsers?.data?.find((u: any) => u.name === value && u.id !== currentRow?.id)) {
+                              throw new Error('该姓名在系统中已存在');
+                            }
+                          }
+                        }
+                      ]}
                     />
                     <ProFormSelect
                       name="role"
-                      label="角色权限"
+                      label="账号级别"
                       options={[
-                        { label: '一级负责人', value: 'level1' },
-                        { label: '二级负责人', value: 'level2' },
-                        { label: '三级人员', value: 'level3' },
+                        { label: '一级代理', value: 'level1' },
+                        { label: '二级代理', value: 'level2' },
+                        { label: '三级代理', value: 'level3' },
                       ]}
                     />
-                    <ProFormDependency name={['role']}>
-                      {({ role }) => {
-                        if (!role) {
-                          return (
-                            <ProFormSelect
-                              name="parentId"
-                              label="绑定上级信息"
-                              disabled
-                              placeholder="请先选择角色权限"
-                            />
-                          );
-                        }
+                    <ProFormDependency name={['role', 'parentId']}>
+                      {({ role, parentId }) => {
+                        if (!role) return null;
                         if (role === 'level1') {
-                          return (
-                            <ProFormSelect
-                              name="parentId"
-                              label="绑定上级信息"
-                              options={[
-                                { label: '系统管理员', value: 'admin' },
-                              ]}
-                              disabled
-                              initialValue="admin"
-                            />
-                          );
+                           return <ProFormText name="deptName" label="所属部门名称" rules={[{ required: true }]} placeholder="如：销售部" />;
                         }
                         return (
-                          <ProFormSelect
-                            name="parentId"
-                            label="绑定上级信息"
-                            params={{ role }}
-                            request={async (params) => {
-                              const res = await fetch('/api/users');
-                              const json = await res.json();
-                              const targetRole =
-                                params.role === 'level2' ? 'level1' : 'level2';
-                              return json.data
-                                .filter((u: any) => u.role === targetRole)
-                                .map((u: any) => ({
-                                  label: `${u.name} - ${targetRole === 'level1' ? '一级负责人员' : '二级负责人员'}`,
-                                  value: u.id,
-                                }));
-                            }}
-                          />
-                        );
-                      }}
-                    </ProFormDependency>
-                    <ProFormDependency name={['role']}>
-                      {({ role }) => {
-                        if (role === 'level1') {
-                          return (
-                            <ProFormText
-                              name="deptName"
-                              label="同步创建部门名称"
-                              rules={[{ required: true }]}
-                              placeholder="创建一级负责人将自动生成顶级部门，请输入部门名称"
-                            />
-                          );
-                        }
-                        if (role === 'level2') {
-                          return (
-                            <ProFormText
-                              name="teamName"
-                              label="同步创建小组名称"
-                              rules={[{ required: true }]}
-                              placeholder="创建二级负责人将自动在选中部门下生成小组，请输入名称"
-                            />
-                          );
-                        }
-                        return null;
-                      }}
-                    </ProFormDependency>
-                    <ProFormDependency name={['role', 'parentId', 'name']}>
-                      {({ role, parentId, name }) => {
-                        if (!role || !name) return null;
-
-                        let path: React.ReactNode[] = [];
-                        if (role === 'level1') {
-                          path = [
-                            <Tag color="purple" key="root">
-                              系统总部
-                            </Tag>,
-                            <Tag color="magenta" key="dept">
-                              <ApartmentOutlined /> 【将建部门】
-                            </Tag>,
-                            <Tag color="blue" key="me">
-                              <UserOutlined /> {name} (一级负责人)
-                            </Tag>,
-                          ];
-                        } else if (role === 'level2' && parentId) {
-                          const parentDept = depts?.data?.find(
-                            (d: any) => d.managerId === parentId,
-                          );
-                          const parentName = parentDept
-                            ? parentDept.managerName
-                            : '一级负责人';
-                          path = [
-                            <Tag color="purple" key="root">
-                              系统总部
-                            </Tag>,
-                            <Tag color="magenta" key="dept">
-                              <ApartmentOutlined />{' '}
-                              {parentDept ? parentDept.name : '所属部门'}
-                            </Tag>,
-                            <Tag color="blue" key="l1">
-                              <UserOutlined /> {parentName} (一级负责人)
-                            </Tag>,
-                            <Tag color="orange" key="team">
-                              <TeamOutlined /> 【将建小组】
-                            </Tag>,
-                            <Tag color="cyan" key="me">
-                              <UserOutlined /> {name} (二级负责人)
-                            </Tag>,
-                          ];
-                        } else if (role === 'level3' && parentId) {
-                          let parentDept: any = null;
-                          let parentTeam: any = null;
-                          depts?.data?.forEach((d: any) => {
-                            const t = d.teams?.find(
-                              (t: any) => t.leaderId === parentId,
-                            );
-                            if (t) {
-                              parentDept = d;
-                              parentTeam = t;
-                            }
-                          });
-                          const parentL1Name = parentDept
-                            ? parentDept.managerName
-                            : '一级负责人';
-                          const parentL2Name = parentTeam
-                            ? parentTeam.leaderName
-                            : '二级负责人';
-
-                          path = [
-                            <Tag color="magenta" key="dept">
-                              <ApartmentOutlined />{' '}
-                              {parentDept ? parentDept.name : '所属部门'}
-                            </Tag>,
-                            <Tag color="blue" key="l1">
-                              <UserOutlined /> {parentL1Name} (一级负责人)
-                            </Tag>,
-                            <Tag color="orange" key="team">
-                              <TeamOutlined />{' '}
-                              {parentTeam ? parentTeam.name : '所属小组'}
-                            </Tag>,
-                            <Tag color="cyan" key="l2">
-                              <UserOutlined /> {parentL2Name} (二级负责人)
-                            </Tag>,
-                            <Tag key="me">
-                              <UserOutlined /> {name} (三级人员)
-                            </Tag>,
-                          ];
-                        }
-
-                        if (path.length === 0) return null;
-
-                        return (
-                          <div
-                            style={{
-                              marginTop: 8,
-                              marginBottom: 24,
-                              background: '#fafafa',
-                              padding: 12,
-                              borderRadius: 8,
-                              border: '1px solid #f0f0f0',
-                            }}
-                          >
-                            <div
-                              style={{
-                                marginBottom: 12,
-                                color: '#666',
-                                fontSize: 13,
-                                fontWeight: 500,
+                          <Space direction="vertical" style={{ width: '100%' }}>
+                            <ProFormSelect
+                              name="parentId"
+                              label="上级组织节点挂载"
+                              dependencies={['role']}
+                              rules={[{ required: true, message: '请选择直属上级' }]}
+                              request={async () => {
+                                const res = await fetch('/api/users');
+                                const json = await res.json();
+                                // 二级代理挂载到一级，三级代理挂载到二级
+                                const targetRole = role === 'level2' ? 'level1' : 'level2';
+                                return json.data
+                                  .filter((u: any) => u.role === targetRole)
+                                  .map((u: any) => ({
+                                    label: `${u.name} (${targetRole === 'level1' ? '顶级代理' : '二级代理'})`,
+                                    value: u.id
+                                  }));
                               }}
-                            >
-                              分配位置与关联关系预览：
-                            </div>
-                            <Space
-                              wrap
-                              separator={
-                                <span
-                                  style={{ color: '#bfbfbf', margin: '0 4px' }}
-                                >
-                                  →
-                                </span>
-                              }
-                            >
-                              {path}
-                            </Space>
-                          </div>
+                            />
+                            {role === 'level2' && (
+                              <ProFormText 
+                                name="teamName" 
+                                label="下属小组名称" 
+                                rules={[{ required: true, message: '请输入小组名称' }]} 
+                                placeholder="如：销售二组"
+                              />
+                            )}
+                            {parentId && (
+                              <Card size="small" style={{ background: '#f9f9f9', border: '1px solid #e8e8e8', borderRadius: 4 }}>
+                                <Descriptions title="组织架构溯源预览" column={1} size="small" layout="horizontal">
+                                  <Descriptions.Item label="直属主管">
+                                    {(() => {
+                                      const parent = allUsers?.data?.find((u: any) => u.id === parentId);
+                                      return (
+                                        <Space>
+                                          <Tag color="blue">{parent?.name || '未知'}</Tag>
+                                          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                                            部门: {parent?.deptName || '系统预设'}
+                                          </Typography.Text>
+                                        </Space>
+                                      );
+                                    })()}
+                                  </Descriptions.Item>
+                                  <Descriptions.Item label="完整链路">
+                                    <Space size={4}>
+                                      {(() => {
+                                        const parent = allUsers?.data?.find((u: any) => u.id === parentId);
+                                        const l1Name = role === 'level2' ? parent?.name : parent?.parentL1;
+                                        const l2Name = role === 'level3' ? parent?.name : '';
+
+                                        return (
+                                          <>
+                                            <Tag color="#108ee9">{l1Name || '一级核心'}</Tag>
+                                            <span>→</span>
+                                            {role === 'level3' && (
+                                              <>
+                                                <Tag color="#fa8c16">{l2Name || '二级分销'}</Tag>
+                                                <span>→</span>
+                                              </>
+                                            )}
+                                            <Tag color={role === 'level2' ? '#fa8c16' : '#13c2c2'} style={{ fontWeight: 800 }}>
+                                              本人 ({role === 'level2' ? 'L2' : 'L3'})
+                                            </Tag>
+                                          </>
+                                        );
+                                      })()}
+                                    </Space>
+                                  </Descriptions.Item>
+                                </Descriptions>
+                              </Card>
+                            )}
+                          </Space>
                         );
                       }}
                     </ProFormDependency>
-                    <ProFormText name="account" label="系统登录账号" />
+                    <ProFormText 
+                      name="account" 
+                      label="系统登录账号" 
+                      rules={[
+                        { required: true, message: '请输入账号' },
+                        {
+                          validator: async (_, value) => {
+                            if (value && allUsers?.data?.find((u: any) => u.account === value && u.id !== currentRow?.id)) {
+                              throw new Error('账号已存在，请重新输入');
+                            }
+                          }
+                        }
+                      ]} 
+                    />
                     {!currentRow && (
                       <ProFormText.Password
                         name="password"
@@ -757,123 +653,38 @@ const Organization: React.FC = () => {
       </Row>
 
       <Modal
-        title={
-          statsUser
-            ? `【${statsUser.name}】个人办卡业绩看板`
-            : '个人办卡业绩看板'
-        }
+        title={statsUser ? `【${statsUser.name}】个人概况` : '个人概况'}
         open={statsModalVisible}
         onCancel={() => setStatsModalVisible(false)}
         footer={null}
-        width={650}
+        width={400}
         destroyOnClose
       >
-        <span
-          style={{
-            fontSize: 13,
-            color: '#888',
-            marginBottom: 24,
-            display: 'block',
-          }}
-        >
-          实时统计该成员下属及关联业务线所产生的发卡量数据（动态快照）
-        </span>
-        <Descriptions column={2} style={{ marginBottom: 16 }}>
-          <Descriptions.Item label="系统账号">
-            <Tag>{statsUser?.account}</Tag>
-          </Descriptions.Item>
-          <Descriptions.Item label="人员职级">
-            <Tag
-              color={
-                statsUser?.role === 'level1'
-                  ? 'purple'
-                  : statsUser?.role === 'level2'
-                    ? 'magenta'
-                    : 'blue'
-              }
-            >
-              {statsUser?.role === 'level1'
-                ? '一级负责人'
-                : statsUser?.role === 'level2'
-                  ? '二级负责人'
-                  : '三级人员'}
-            </Tag>
-          </Descriptions.Item>
+        <Descriptions column={1} style={{ marginBottom: 24 }}>
+          <Descriptions.Item label="账号">{statsUser?.account}</Descriptions.Item>
+          <Descriptions.Item label="部门">{statsUser?.deptName}</Descriptions.Item>
+          <Descriptions.Item label="团队">{statsUser?.teamName}</Descriptions.Item>
+          <Descriptions.Item label="角色">{statsUser?.role}</Descriptions.Item>
         </Descriptions>
-        <Row gutter={[16, 16]}>
-          <Col span={8}>
-            <Card
-              size="small"
-              style={{ background: '#f9f0ff', border: 'none' }}
-            >
-              <Statistic
-                title="本月开卡量"
-                value={
-                  statsUser?.monthCards || Math.floor(Math.random() * 30) + 5
-                }
-              />
+        <Divider dashed />
+        <Row gutter={[8, 8]}>
+          <Col span={24}>
+            <Card size="small" style={{ background: '#e6f4ff', border: 'none', marginBottom: 8 }}>
+              <Statistic title="本月开卡量" value={statsUser?.monthCards || 0} precision={0} valueStyle={{ color: '#1677ff' }} />
             </Card>
           </Col>
-          <Col span={8}>
-            <Card
-              size="small"
-              style={{ background: '#f0f5ff', border: 'none' }}
-            >
-              <Statistic
-                title="本年度开卡量"
-                value={
-                  statsUser?.yearCards || Math.floor(Math.random() * 150) + 20
-                }
-              />
+          <Col span={12}>
+            <Card size="small" style={{ background: '#f6ffed', border: 'none' }}>
+              <Statistic title="年度累计" value={statsUser?.yearCards || 0} />
             </Card>
           </Col>
-          <Col span={8}>
-            <Card
-              size="small"
-              style={{ background: '#fff1f0', border: 'none' }}
-            >
-              <Statistic
-                title="总开卡量"
-                value={
-                  statsUser?.totalCards || Math.floor(Math.random() * 400) + 50
-                }
-              />
+          <Col span={12}>
+            <Card size="small" style={{ background: '#fff7e6', border: 'none' }}>
+              <Statistic title="历史总计" value={statsUser?.totalCards || 0} />
             </Card>
           </Col>
         </Row>
       </Modal>
-
-      <ModalForm
-        key="edit-node-modal"
-        title={`修改${selectedNodeData?._type === 'dept' ? '部门' : '小组'}名称`}
-        open={editNodeVisible}
-        onOpenChange={setEditNodeVisible}
-        initialValues={{ name: selectedNodeData?.name }}
-        modalProps={{ destroyOnClose: true }}
-        onFinish={async (values) => {
-          if (selectedNodeData?._type === 'dept') {
-            await fetch(`/api/departments/${selectedNodeData.id}`, {
-              method: 'PUT',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ name: values.name }),
-            });
-          } else if (selectedNodeData?._type === 'team') {
-            await fetch(`/api/teams/${selectedNodeData.id}`, {
-              method: 'PUT',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ name: values.name }),
-            });
-          }
-          message.success('修改组织名称成功');
-          setSelectedNodeData({ ...selectedNodeData, name: values.name });
-          setEditNodeVisible(false);
-          refreshDepts();
-          return true;
-        }}
-        width={400}
-      >
-        <ProFormText name="name" label="名称" rules={[{ required: true }]} />
-      </ModalForm>
     </PageContainer>
   );
 };

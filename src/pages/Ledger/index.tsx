@@ -1,187 +1,208 @@
-import { InfoCircleOutlined, PlusOutlined } from '@ant-design/icons';
+import {
+  AppstoreOutlined,
+  BarsOutlined,
+  PlusOutlined,
+} from '@ant-design/icons';
 import {
   PageContainer,
-  ProForm,
-  ProFormDatePicker,
-  ProFormSelect,
-  ProFormText,
   ProTable,
 } from '@ant-design/pro-components';
 import { useRequest } from 'ahooks';
-import { Button, Card, Col, message, Row, Space, Tag, Typography } from 'antd';
+import {
+  Button,
+  Col,
+  Drawer,
+  List,
+  Popconfirm,
+  Radio,
+  Row,
+  message,
+} from 'antd';
 import React, { useState } from 'react';
-
-const { Text } = Typography;
+import { history, useModel } from 'umi';
+import SettlementCard from '@/components/SettlementCard';
+import UserHierarchyPopover from '@/components/UserHierarchyPopover';
 
 const Ledger: React.FC = () => {
-  const [selectedUser, setSelectedUser] = useState<any>(null);
+  const { initialState } = useModel('@@initialState');
+  const currentUser = initialState?.currentUser;
+  const isAdmin = currentUser?.role === 'admin';
 
-  const { data: usersData } = useRequest(async () => {
-    const res = await fetch('/api/users');
+  const [viewMode, setViewMode] = useState<'table' | 'card'>('table');
+  const [currentRow, setCurrentRow] = useState<any>();
+  const [showDetail, setShowDetail] = useState<boolean>(false);
+
+  const { data: cardsData, loading: cardsLoading, refresh } = useRequest(async () => {
+    const res = await fetch('/api/cards');
     return res.json();
   });
 
-  const userOptions =
-    usersData?.data?.map((u: any) => ({
-      label: u.name,
-      value: u.id,
-      user: u,
-    })) || [];
+  const handleRemove = async (id: string) => {
+    try {
+      const res = await fetch(`/api/cards/${id}`, { method: 'DELETE' });
+      const json = await res.json();
+      if (json.success) {
+        message.success('记录已从系统移除并存证审计');
+        refresh();
+      } else {
+        message.error('删除失败');
+      }
+    } catch (e) {
+      message.error('网络错误');
+    }
+  };
 
   return (
     <PageContainer>
       <Row gutter={[16, 16]}>
-        <Col xs={24} md={24}>
-          <Card title="卡片录入" bordered={false}>
-            <ProForm
-              onFinish={async (values) => {
-                console.log(values);
-                message.success('卡片录入成功');
-                return true;
-              }}
-              submitter={{
-                searchConfig: { submitText: '提交录入' },
-                render: (_, dom) => (
-                  <div style={{ textAlign: 'right' }}>{dom}</div>
-                ),
-              }}
-            >
-              <Row gutter={24} align="middle" style={{ marginBottom: 16 }}>
-                <Col xs={24} sm={12} md={6}>
-                  <ProFormSelect
-                    label="办卡人"
-                    name="recorderId"
-                    options={userOptions}
-                    placeholder="请选择办卡人"
-                    rules={[{ required: true, message: '请先选择办卡人' }]}
-                    fieldProps={{
-                      onSelect: (_, option: any) => {
-                        setSelectedUser(option.user);
-                      },
-                    }}
-                  />
-                </Col>
-                <Col xs={24} sm={12} md={18}>
-                  {selectedUser && (
-                    <div
-                      style={{
-                        padding: '8px 12px',
-                        background: '#f6f8fa',
-                        borderRadius: 6,
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                      }}
-                    >
-                      <Text type="secondary" style={{ marginRight: 12 }}>
-                        自动关联生效中:{' '}
-                      </Text>
-                      <Space>
-                        <Tag
-                          color="blue"
-                          bordered={false}
-                          style={{ fontSize: 13, padding: '2px 8px' }}
-                        >
-                          {selectedUser.deptName}
-                        </Tag>
-                        <Tag
-                          color="cyan"
-                          bordered={false}
-                          style={{ fontSize: 13, padding: '2px 8px' }}
-                        >
-                          {selectedUser.teamName}
-                        </Tag>
-                      </Space>
-                    </div>
-                  )}
-                </Col>
-              </Row>
-              <Row gutter={24}>
-                <Col xs={24} sm={12} md={6}>
-                  <ProFormText
-                    name="cardNo"
-                    label="卡号"
-                    rules={[{ required: true }]}
-                    placeholder="请输入卡号"
-                  />
-                </Col>
-                <Col xs={24} sm={12} md={6}>
-                  <ProFormText
-                    name="userName"
-                    label="用户姓名"
-                    placeholder="请输入用户姓名"
-                  />
-                </Col>
-                <Col xs={24} sm={12} md={6}>
-                  <ProFormText
-                    name="idCard"
-                    label="身份证号"
-                    placeholder="请输入身份证号"
-                  />
-                </Col>
-                <Col xs={24} sm={12} md={6}>
-                  <ProFormDatePicker
-                    name="date"
-                    label="办理日期"
-                    style={{ width: '100%' }}
-                  />
-                </Col>
-              </Row>
-            </ProForm>
-          </Card>
-        </Col>
-
         <Col span={24}>
-          <ProTable
-            headerTitle="卡片台账列表"
-            rowKey="id"
-            request={async (params) => {
-              console.log(params);
-              const res = await fetch('/api/cards');
-              return res.json();
-            }}
-            columns={[
-              { title: '卡号', dataIndex: 'cardNo', copyable: true },
-              { title: '姓名', dataIndex: 'userName' },
-              { title: '身份证', dataIndex: 'idCard', search: false },
-              {
-                title: '状态',
-                dataIndex: 'status',
-                valueEnum: {
-                  active: { text: '在网', status: 'Success' },
-                  pending_stop: { text: '待停机', status: 'Warning' },
-                  stopped: { text: '已停机', status: 'Error' },
+          <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 16 }}>
+             {viewMode === 'card' && (
+               <Button 
+                 type="primary" 
+                 ghost 
+                 icon={<PlusOutlined />} 
+                 onClick={() => history.push('/ledger/entry')}
+               >
+                 新增录入
+               </Button>
+             )}
+            <Radio.Group value={viewMode} onChange={(e) => setViewMode(e.target.value)}>
+              <Radio.Button value="table">
+                <BarsOutlined /> 表格视图
+              </Radio.Button>
+              <Radio.Button value="card">
+                <AppstoreOutlined /> 卡片视图
+              </Radio.Button>
+            </Radio.Group>
+          </div>
+
+          {viewMode === 'table' ? (
+            <ProTable
+              headerTitle="卡片台账列表"
+              rowKey="id"
+              request={async (params) => {
+                const query = new URLSearchParams();
+                if (params.userName) query.append('userName', params.userName);
+                if (params.cardNo) query.append('cardNo', params.cardNo);
+                if (params.idCard) query.append('idCard', params.idCard);
+                if (params.hasBroadband !== undefined) query.append('hasBroadband', String(params.hasBroadband));
+                const res = await fetch(`/api/cards?${query.toString()}`);
+                return res.json();
+              }}
+              columns={[
+                { title: '卡号', dataIndex: 'cardNo', copyable: true },
+                { title: '姓名', dataIndex: 'userName' },
+                { title: '身份证', dataIndex: 'idCard' },
+                { 
+                  title: '宽带办理', 
+                  dataIndex: 'hasBroadband', 
+                  valueEnum: {
+                    true: { text: '是', status: 'Success' },
+                    false: { text: '否', status: 'Default' },
+                  }
                 },
-              },
-              {
-                title: '办理日期',
-                dataIndex: 'openDate',
-                valueType: 'date',
-                search: false,
-              },
-              {
-                title: '归属',
-                dataIndex: 'belonging',
-                render: (_, record: any) =>
-                  `${record.belongL1} / ${record.belongL2} / ${record.belongL3}`,
-                search: false,
-              },
-              {
-                title: '上游金额',
-                dataIndex: 'upstreamAmount',
-                valueType: 'money',
-                search: false,
-              },
-              {
-                title: '操作',
-                valueType: 'option',
-                render: () => [
-                  <a key="view">详情</a>,
-                  <a key="edit">修改状态</a>,
-                ],
-              },
-            ]}
-            toolBarRender={() => [<Button key="export">导出</Button>]}
-          />
+                {
+                  title: '状态',
+                  dataIndex: 'status',
+                  valueEnum: {
+                    active: { text: '在网', status: 'Success' },
+                    pending_stop: { text: '待停机', status: 'Warning' },
+                    stopped: { text: '已停机', status: 'Error' },
+                    pending: { text: '进行中', status: 'Processing' },
+                    settled: { text: '已完成', color: 'gold' },
+                  },
+                },
+                {
+                  title: '办理日期',
+                  dataIndex: 'openDate',
+                  valueType: 'date',
+                  search: false,
+                },
+                {
+                  title: '归属',
+                  dataIndex: 'belonging',
+                  render: (_, record: any) =>
+                    `${record.belongL1} / ${record.belongL2}`,
+                  search: false,
+                },
+                {
+                  title: '实际办卡人',
+                  dataIndex: 'recorderName',
+                  render: (dom: any) => <UserHierarchyPopover userName={dom as string}>{dom}</UserHierarchyPopover>,
+                  search: false,
+                },
+                {
+                  title: '操作',
+                  valueType: 'option',
+                  render: (_: any, record: any) => {
+                    const actions = [
+                      <a key="view" onClick={() => {
+                          setCurrentRow(record);
+                          setShowDetail(true);
+                      }}>详情</a>
+                    ];
+
+                    // 删除逻辑：仅限已完成 (settled) 或 已停机 (stopped)，且为管理员 (admin)
+                    if (isAdmin && (record.status === 'settled' || record.status === 'stopped')) {
+                      actions.push(
+                        <Popconfirm 
+                          key="delete" 
+                          title="确认彻底删除此记录吗？" 
+                          onConfirm={() => handleRemove(record.id)}
+                          okText="确认"
+                          cancelText="取消"
+                        >
+                          <a style={{ color: '#ff4d4f' }}>删除</a>
+                        </Popconfirm>
+                      );
+                    }
+
+                    return actions;
+                  },
+                },
+              ]}
+              toolBarRender={() => [
+                <Button 
+                  key="add" 
+                  type="primary" 
+                  icon={<PlusOutlined />}
+                  onClick={() => history.push('/ledger/entry')}
+                >
+                  卡片录入
+                </Button>,
+                <Button key="export">导出</Button>
+              ]}
+            />
+          ) : (
+            <List
+              grid={{ gutter: 16, column: 1 }}
+              loading={cardsLoading}
+              pagination={{ pageSize: 5 }}
+              renderItem={(item: any) => (
+                <List.Item>
+                  <SettlementCard {...item} />
+                </List.Item>
+              )}
+              dataSource={cardsData?.data || []}
+            />
+          )}
+
+          {/* 详情抽屉 */}
+          <Drawer
+            width={600}
+            open={showDetail}
+            onClose={() => {
+              setCurrentRow(undefined);
+              setShowDetail(false);
+            }}
+            closable={false}
+            destroyOnClose
+          >
+            {currentRow?.cardNo && (
+              <SettlementCard {...currentRow} />
+            )}
+          </Drawer>
         </Col>
       </Row>
     </PageContainer>
