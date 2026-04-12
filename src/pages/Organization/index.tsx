@@ -1312,11 +1312,15 @@ const Organization: React.FC = () => {
           const endpoint = nodeType === 'dept' ? '/api/departments' : '/api/teams';
           
           try {
-            await fetch(`${endpoint}/${selectedNodeData.id}`, {
+            const res = await fetch(`${endpoint}/${selectedNodeData.id}`, {
               method: 'PUT',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ name: values.name }),
             });
+            const json = await res.json().catch(() => ({}));
+            if (!res.ok || json?.success === false) {
+              throw new Error(json?.errorMessage || json?.message || '修改失败');
+            }
             
             message.success(`${nodeType === 'dept' ? '部门' : '团队'}名称修改成功`);
             
@@ -1325,8 +1329,8 @@ const Organization: React.FC = () => {
             refreshDepts();
             setEditNodeVisible(false);
             return true;
-          } catch {
-            message.error('修改失败');
+          } catch (error) {
+            message.error(error instanceof Error ? error.message : '修改失败');
             return false;
           }
         }}
