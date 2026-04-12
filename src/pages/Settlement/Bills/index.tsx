@@ -25,8 +25,8 @@ import { useRequest } from 'ahooks';
 import {
   Badge,
   Button,
-  DatePicker,
   Space,
+  Tabs,
   Tag,
   Typography,
   Modal,
@@ -40,64 +40,264 @@ import {
   Card,
   Popconfirm,
   Drawer,
+  Tooltip,
+  Input,
 } from 'antd';
 import dayjs from 'dayjs';
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  fetchSecondChargeMonthlySummary,
+  listSecondChargeRequests,
+  updateSecondChargeRequest,
+} from '@/services/second-charge';
 
 const { Text, Title } = Typography;
+
+const openSecondChargeReturnModal = (onSubmit: (reason: string) => Promise<void>) => {
+  let reviewNote = '';
+  Modal.confirm({
+    title: '填写退回原因',
+    icon: null,
+    content: (
+      <div style={{ marginTop: 16 }}>
+        <Input.TextArea
+          rows={4}
+          maxLength={200}
+          placeholder="请填写退回原因"
+          onChange={(event) => {
+            reviewNote = event.target.value;
+          }}
+        />
+      </div>
+    ),
+    okText: '确认退回',
+    cancelText: '取消',
+    onOk: async () => {
+      const reason = reviewNote.trim();
+      if (!reason) {
+        message.warning('请填写退回原因');
+        throw new Error('RETURN_REASON_REQUIRED');
+      }
+      await onSubmit(reason);
+    },
+  });
+};
+
+const ROLE_LABEL_MAP: Record<string, string> = {
+  level1: '一级负责人',
+  level2: '二级代理',
+  level3: '三级代理',
+};
+
+function getBillCommission(row: any) {
+  return Number(row?.commission ?? row?.totalCommission ?? 0);
+}
+
+function getBillActiveCount(row: any) {
+  return Number(row?.activeCards ?? row?.activeCount ?? 0);
+}
+
+function getBillStoppedCount(row: any) {
+  return Number(row?.stoppedCards ?? row?.stoppedCount ?? 0);
+}
+
+function getBillSettleStatus(row: any) {
+  return row?.settleStatus ?? 'pending';
+}
 
 const SettlementBills: React.FC = () => {
   const { initialState } = useModel('@@initialState');
   const currentUser = initialState?.currentUser;
   const access = useAccess();
-  const isAdmin = currentUser?.role === 'admin';
+  const isAdmin = currentUser?.role === 'admin' || currentUser?.role === 'superadmin';
+  const isLeaderAgent = currentUser?.role === 'level1' || currentUser?.role === 'level2';
+  const isLevel3 = currentUser?.role === 'level3';
+  const canReviewSecondCharge = access.canSecondChargeApprove;
   
   // 视图模式: list (看板列表) | detail (账单明细)
   const [viewMode, setViewMode] = useState<'list' | 'detail'>('list');
+  const [billMode, setBillMode] = useState<'commission' | 'secondCharge'>('commission');
   const [targetMonth, setTargetMonth] = useState(dayjs());
-  const [activeTab, setActiveTab] = useState<'active' | 'archived'>('active');
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
   const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'settled'>('all');
-  const [exportFormat, setExportFormat] = useState<'csv' | 'excel'>('csv');
+  const [secondChargeStatusFilter, setSecondChargeStatusFilter] = useState<'all' | 'pending' | 'returned' | 'approved'>('pending');
+  const [summaryTab, setSummaryTab] = useState<'processing' | 'archived'>('processing');
   const [auditLogVisible, setAuditLogVisible] = useState(false);
 
   // 获取月度汇总列表
   const { data: summaryData, loading: summaryLoading, refresh: refreshSummary } = useRequest(async () => {
     const res = await fetch('/api/settlement/bill-summary-list');
     const json = await res.json();
-    return json.data || [];
+    return json.data || json.items || [];
   });
 
   // 获取账单数据 (明细)
   const { data: billData, loading, refresh } = useRequest(async () => {
-    if (viewMode !== 'detail') return null;
-    console.log('Fetching bills for month:', targetMonth.format('YYYY-MM'));
+    if (viewMode !== 'detail' || billMode !== 'commission') return null;
     const res = await fetch(`/api/settlement/bills?month=${targetMonth.format('YYYY-MM')}`);
     const json = await res.json();
-    console.log('Bills API response:', json);
     return {
-      list: json.data,
+      list: json.data || json.items || [],
       message: json.message
     };
-  }, { refreshDeps: [targetMonth, viewMode] });
+  }, { refreshDeps: [targetMonth, viewMode, billMode] });
+
+  const { data: secondChargeListData, loading: secondChargeLoading, refresh: refreshSecondCharge } = useRequest(async () => {
+    if (billMode !== 'secondCharge') return { items: [] };
+    const items = await listSecondChargeRequests({
+      month: targetMonth.format('YYYY-MM'),
+      status: secondChargeStatusFilter,
+    });
+    return { items };
+  }, { refreshDeps: [targetMonth, billMode, secondChargeStatusFilter] });
+
+  const { data: secondChargeSummaryData, refresh: refreshSecondChargeSummary } = useRequest(async () => {
+    if (billMode !== 'secondCharge') return null;
+    return fetchSecondChargeMonthlySummary(targetMonth.format('YYYY-MM'));
+  }, { refreshDeps: [targetMonth, billMode] });
   
   const billList = billData?.list;
   const billMessage = billData?.message;
+  const secondChargeList = secondChargeListData?.items || [];
   
   const [detailVisible, setDetailVisible] = useState(false);
   const [currentRow, setCurrentRow] = useState<any>(null);
 
-  // 获取归档记录
-  const { data: archivedMonths = [], refresh: refreshArchived } = useRequest(async () => {
-    const res = await fetch('/api/settlement/bill-archived-months');
-    const json = await res.json();
-    return json.data || [];
-  });
+  const scopedAgentBillList = useMemo(() => {
+    if (!Array.isArray(billList)) return billList;
+
+    if (currentUser?.role === 'level1') {
+      return billList.filter((item: any) => item?.role === 'level2');
+    }
+
+    if (currentUser?.role === 'level2') {
+      return billList.filter((item: any) => item?.role === 'level2' || item?.role === 'level3');
+    }
+
+    if (currentUser?.role === 'level3') {
+      return billList.filter((item: any) => Number(item?.agentId) === Number(currentUser?.userid));
+    }
+
+    return billList;
+  }, [billList, currentUser?.role, currentUser?.userid]);
+
+  const normalizedAgentBill = useMemo(() => {
+    if (!scopedAgentBillList) return null;
+    if (!Array.isArray(scopedAgentBillList)) return scopedAgentBillList;
+    if (scopedAgentBillList.length === 0) return null;
+
+    return scopedAgentBillList.reduce((acc: any, item: any, index: number) => ({
+      agentId: acc.agentId || item.agentId || currentUser?.userid || 0,
+      agentName: currentUser?.name || acc.agentName || item.agentName || '',
+      role: currentUser?.role || acc.role || item.role,
+      deptName: acc.deptName || item.deptName || '',
+      alipayAccount: acc.alipayAccount || item.alipayAccount || null,
+      totalCards: Number(acc.totalCards || 0) + Number(item.totalCards || 0),
+      activeCards: Number(acc.activeCards || 0) + Number(item.activeCards || 0),
+      stoppedCards: Number(acc.stoppedCards || 0) + Number(item.stoppedCards || 0),
+      commission: Number(acc.commission || 0) + Number(item.commission || 0),
+      settleStatus:
+        acc.settleStatus === 'pending' || item.settleStatus === 'pending'
+          ? 'pending'
+          : 'settled',
+      month: item.month || acc.month || targetMonth.format('YYYY-MM'),
+      itemCount: index + 1,
+    }), {} as any);
+  }, [scopedAgentBillList, currentUser?.name, currentUser?.role, currentUser?.userid, targetMonth]);
+
+  const agentTeamColumns = [
+    {
+      title: '代理姓名',
+      dataIndex: 'agentName',
+      render: (dom: any, record: any) => (
+        <Space>
+          <Text strong>{dom}</Text>
+          <Tag color="cyan">{ROLE_LABEL_MAP[record.role] || record.role || '代理'}</Tag>
+        </Space>
+      ),
+    },
+    {
+      title: '本月收入',
+      dataIndex: 'commission',
+      align: 'right' as const,
+      render: (val: any) => <Text type="danger" strong>¥ {Number(val || 0).toFixed(2)}</Text>,
+    },
+    {
+      title: '办卡总数',
+      dataIndex: 'totalCards',
+      render: (val: any) => `${Number(val || 0)} 张`,
+    },
+    {
+      title: '正常在网',
+      dataIndex: 'activeCards',
+      render: (val: any) => <Badge status="success" text={`${Number(val || 0)} 张`} />,
+    },
+    {
+      title: '异常停机',
+      dataIndex: 'stoppedCards',
+      render: (val: any) => <Badge status="error" text={`${Number(val || 0)} 张`} />,
+    },
+    {
+      title: '状态',
+      dataIndex: 'settleStatus',
+      render: (val: any) => (
+        <Tag color={val === 'settled' ? 'success' : 'processing'}>
+          {val === 'settled' ? '已结算' : '进行中'}
+        </Tag>
+      ),
+    },
+    {
+      title: '操作',
+      valueType: 'option' as const,
+      width: 120,
+      render: (_: any, record: any) => [
+        <a key="view" onClick={() => handleShowDetail(record)}>查看详情</a>,
+      ],
+    },
+  ];
+
+  useEffect(() => {
+    if (!Array.isArray(summaryData) || summaryData.length === 0) return;
+    const currentMonth = targetMonth.format('YYYY-MM');
+    const candidate =
+      summaryData.find((item: any) => item.month === currentMonth && Number(item?.totalAgentCount || 0) > 0)
+      || summaryData.find((item: any) => Number(item?.totalAgentCount || 0) > 0)
+      || summaryData[0];
+    if (candidate?.month && candidate.month !== targetMonth.format('YYYY-MM')) {
+      setTargetMonth(dayjs(candidate.month));
+    }
+  }, [summaryData, targetMonth]);
+
+  useEffect(() => {
+    if (!isAdmin || viewMode !== 'detail' || billMode !== 'commission' || loading) return;
+    if (!Array.isArray(billList) || billList.length > 0) return;
+
+    const fallbackMonth = Array.isArray(summaryData)
+      ? summaryData.find((item: any) => Number(item?.totalAgentCount || 0) > 0 && item.month !== targetMonth.format('YYYY-MM'))
+      : null;
+
+    if (fallbackMonth?.month) {
+      setTargetMonth(dayjs(fallbackMonth.month));
+      return;
+    }
+
+    setViewMode('list');
+  }, [isAdmin, viewMode, billMode, loading, billList, summaryData, targetMonth]);
+
+  const archivedMonthList = useMemo(
+    () => (Array.isArray(summaryData) ? summaryData.filter((item: any) => item.status === 'archived').map((item: any) => item.month) : []),
+    [summaryData],
+  );
+  const currentMonthArchived = archivedMonthList.includes(targetMonth.format('YYYY-MM'));
 
   // 获取明细数据 (模拟)
   const { data: detailData, loading: detailLoading, run: fetchDetail } = useRequest(async (agentId: string) => {
     const res = await fetch(`/api/settlement/bill-detail?agentId=${agentId}&month=${targetMonth.format('YYYY-MM')}`);
-    return res.json();
+    const json = await res.json();
+    return {
+      data: json.data || json.items || [],
+      total: json.total ?? (Array.isArray(json.data || json.items) ? (json.data || json.items).length : 0),
+    };
   }, { manual: true });
 
   const handleShowDetail = (record: any) => {
@@ -107,14 +307,21 @@ const SettlementBills: React.FC = () => {
   };
 
   const handleMarkSettled = async (record: any) => {
+    if (currentMonthArchived) {
+      message.warning('该月已归档，无法操作');
+      return;
+    }
     try {
-      await fetch('/api/settlement/mark-settled', {
+      const settleRes = await fetch('/api/commission/settle', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ agentId: record.agentId, month: targetMonth.format('YYYY-MM') }),
+        body: JSON.stringify({ agentId: record.agentId, settlementMonth: targetMonth.format('YYYY-MM'), role: ({ level1: 'lv1', level2: 'lv2', level3: 'lv3' } as any)[record.role] || 'lv3', note: '账单标记已结算' }),
       });
-      
-      // 记录审计日志
+      const settleJson = await settleRes.json();
+      if (!settleRes.ok || settleJson?.success === false) {
+        throw new Error(settleJson?.message || settleJson?.errorMessage || '结算标记失败');
+      }
+
       await fetch('/api/settlement/audit-log', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -127,27 +334,108 @@ const SettlementBills: React.FC = () => {
           timestamp: new Date().toISOString(),
         }),
       });
-      
+
+      await Promise.all([refresh(), refreshSummary()]);
+      if (detailVisible && currentRow?.agentId === record.agentId) {
+        setCurrentRow({ ...record, settleStatus: 'settled' });
+        fetchDetail(record.agentId);
+      }
       message.success(`代理商 ${record.agentName} 结算标记成功`);
-      refresh();
-    } catch (e) {
-      message.error('操作失败');
+    } catch (e: any) {
+      message.error(e?.message || '操作失败');
     }
   };
 
-  const handleExportFlow = (record: any) => {
-    message.loading({ content: `正在生成 ${record.agentName} 的导出订单...`, key: 'export' });
-    setTimeout(() => {
-        const csvContent = "data:text/csv;charset=utf-8,\uFEFF卡号,姓名,归属,账期,状态,佣金金额\n13859298340,维尼,上海团队,2026-02,在网,¥ 10.00\n18800000002,李四,上海团队,2026-02,在网,¥ 4.00\n";
-        const encodedUri = encodeURI(csvContent);
-        const link = document.createElement('a');
-        link.setAttribute('href', encodedUri);
-        link.setAttribute('download', `${record.agentName}_${targetMonth.format('YYYYMM')}_结算流水.csv`);
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
-        message.success({ content: '导出完成', key: 'export' });
-    }, 1000);
+  const handleExportFlow = async (record: any) => {
+    if (!record?.agentId) {
+      message.warning('当前记录无可导出的流水');
+      return;
+    }
+
+    message.loading({ content: `正在生成 ${record.agentName} 的导出流水...`, key: 'export' });
+
+    try {
+      const currentDetailRows = detailVisible && Number(currentRow?.agentId) === Number(record.agentId)
+        ? (detailData?.data || [])
+        : null;
+      const rows = Array.isArray(currentDetailRows) && currentDetailRows.length > 0
+        ? currentDetailRows
+        : await (async () => {
+            const res = await fetch(`/api/settlement/bill-detail?agentId=${record.agentId}&month=${targetMonth.format('YYYY-MM')}`);
+            const json = await res.json();
+            if (!res.ok || json?.success === false) {
+              throw new Error(json?.message || '导出流水失败');
+            }
+            return json.data || json.items || [];
+          })();
+
+      if (!Array.isArray(rows) || rows.length === 0) {
+        message.warning({ content: '当前记录暂无可导出的流水', key: 'export' });
+        return;
+      }
+
+      const headers = ['终端手机号', '用户姓名', '佣金组成', '存续月份', '金额', '状态', '一级代理', '二级代理', '三级代理'];
+      const csvRows = rows.map((item: any) => [
+        item.cardNo || '',
+        item.userName || '',
+        item.type === 'initial' ? '首月激活奖励' : '月度在网分润',
+        `第 ${item.period || '-'} 月`,
+        Number(item.amount || 0).toFixed(2),
+        item.status === 'settled' ? '已结算' : item.status === 'pending' ? '进行中' : '已跳过',
+        item.belongL1 || '',
+        item.belongL2 || '',
+        item.belongL3 || '',
+      ].map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(','));
+
+      const csvContent = `\uFEFF${[headers.join(','), ...csvRows].join('\n')}`;
+      const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `${record.agentName}_${targetMonth.format('YYYYMM')}_结算流水.csv`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+      message.success({ content: `已导出 ${rows.length} 条流水`, key: 'export' });
+    } catch (e: any) {
+      message.error({ content: e?.message || '导出失败', key: 'export' });
+    }
+  };
+
+  const handleReviewSecondCharge = async (record: any, action: 'approve' | 'return') => {
+    const submitReview = async (reviewNote?: string) => {
+      const result = await updateSecondChargeRequest(record.id, {
+        action,
+        reviewNote,
+      });
+      const reopenedMonths = Array.isArray((result as any)?.reopenedMonths)
+        ? (result as any).reopenedMonths
+        : Array.isArray((result as any)?.record?.reopenedMonths)
+          ? (result as any).record.reopenedMonths
+          : [];
+      if (reopenedMonths.length > 0) {
+        message.success(`${action === 'approve' ? '已通过' : '已退回'}，并自动取消归档：${reopenedMonths.join('、')}`);
+      } else {
+        message.success(action === 'approve' ? '二充已通过' : '二充已退回');
+      }
+      refreshSecondCharge();
+      refreshSecondChargeSummary();
+      refreshSummary();
+    };
+
+    try {
+      if (action === 'return') {
+        openSecondChargeReturnModal(async (reason) => {
+          await submitReview(reason);
+        });
+        return;
+      }
+      await submitReview(undefined);
+    } catch (error: any) {
+      if (error?.message === 'RETURN_REASON_REQUIRED') return;
+      message.error(error?.message || '操作失败');
+    }
   };
 
   const handleBatchExport = () => {
@@ -250,12 +538,12 @@ const SettlementBills: React.FC = () => {
           item.agentName,
           item.deptName,
           item.alipayAccount || '无',
-          item.commission.toFixed(2),
-          item.settleStatus === 'settled' ? '已核销' : '核算中',
+          getBillCommission(item).toFixed(2),
+          item.settleStatus === 'settled' ? '已核销' : '进行中',
           item.settleStatus === 'settled' ? dayjs().format('YYYY-MM-DD') : '-'
         ].join(','));
         
-        const csvContent = "\uFEFF" + [headers.join(','), ...csvRows].join('\n');
+        const csvContent = `\uFEFF${[headers.join(','), ...csvRows].join('\n')}`;
         const blob = new Blob([csvContent], { type: format === 'csv' ? 'text/csv;charset=utf-8;' : 'application/vnd.ms-excel' });
         const link = document.createElement('a');
         link.href = URL.createObjectURL(blob);
@@ -296,31 +584,41 @@ const SettlementBills: React.FC = () => {
       okButtonProps: { danger: true },
       onOk: async () => {
         try {
-          await fetch('/api/settlement/archive-month-bills', {
+          const res = await fetch('/api/settlement/archive-month', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ month: targetM }),
           });
+          const json = await res.json();
+          if (!res.ok || json?.success === false) {
+            throw new Error(json?.message || '归档失败');
+          }
           message.success(`${targetM} 账单已成功归档`);
-          setActiveTab('archived'); // 自动切换到已归档tab
-          refreshArchived();
           refreshSummary();
           if (viewMode === 'detail') refresh();
-        } catch (e) {
-          message.error('归档失败');
+        } catch (e: any) {
+          message.error(e?.message || '归档失败');
         }
       }
     });
   };
 
   const handleBatchSettle = async () => {
+    if (currentMonthArchived) {
+      message.warning('该月已归档，无法操作');
+      return;
+    }
     if (selectedRowKeys.length === 0) {
       message.warning('请先选择要结算的代理商');
       return;
     }
+    if (!Array.isArray(billList)) {
+      message.warning('当前账单数据未加载完成');
+      return;
+    }
     
     const selectedAgents = billList.filter((item: any) => selectedRowKeys.includes(item.agentId));
-    const totalAmount = selectedAgents.reduce((sum: number, item: any) => sum + item.commission, 0);
+    const totalAmount = selectedAgents.reduce((sum: number, item: any) => sum + getBillCommission(item), 0);
     
     Modal.confirm({
       title: '批量标记已结算',
@@ -340,19 +638,25 @@ const SettlementBills: React.FC = () => {
       cancelText: '取消',
       onOk: async () => {
         try {
-          await Promise.all(
-            selectedRowKeys.map(agentId =>
-              fetch('/api/settlement/mark-settled', {
+          const results = await Promise.all(
+            selectedRowKeys.map((agentId) =>
+              fetch('/api/commission/settle', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ agentId, month: targetMonth.format('YYYY-MM') }),
+                body: JSON.stringify({ agentId, settlementMonth: targetMonth.format('YYYY-MM'), role: ({ level1: 'lv1', level2: 'lv2', level3: 'lv3' } as any)[(billList || []).find((item: any) => item.agentId === agentId)?.role] || 'lv3', note: '批量账单标记已结算' }),
+              }).then(async (res) => {
+                const json = await res.json();
+                if (!res.ok || json?.success === false) {
+                  throw new Error(json?.message || `代理 ${agentId} 结算失败`);
+                }
+                return json;
               })
             )
           );
-          message.success(`成功标记 ${selectedRowKeys.length} 个代理商为已结算`);
+          message.success(`成功标记 ${results.length} 个代理商为已结算`);
           setSelectedRowKeys([]);
-          refresh();
-        } catch (e) {
+          await Promise.all([refresh(), refreshSummary()]);
+        } catch (_e) {
           message.error('批量操作失败');
         }
       }
@@ -367,7 +671,7 @@ const SettlementBills: React.FC = () => {
       render: (dom: any, record: any) => (
         <Space>
           <Text strong>{dom}</Text>
-          <Tag color="cyan">{record.role === 'level2' ? '二级代理' : '三级代理'}</Tag>
+          <Tag color="cyan">{ROLE_LABEL_MAP[record.role] || record.role || '代理'}</Tag>
           {!record.alipayAccount && (
             <Tag color="red" icon={<ExclamationCircleOutlined />}>未配置支付宝</Tag>
           )}
@@ -405,13 +709,13 @@ const SettlementBills: React.FC = () => {
       title: '应结算佣金',
       dataIndex: 'commission',
       align: 'right' as const,
-      render: (val: any) => <Text type="danger" strong>¥ {(val || 0).toFixed(2)}</Text>,
+      render: (val: any) => <Text type="danger" strong>¥ {Number(val || 0).toFixed(2)}</Text>,
     },
     {
       title: '结算状态',
       dataIndex: 'settleStatus',
       valueEnum: {
-        pending: { text: '待结算', status: 'Processing' },
+        pending: { text: '进行中', status: 'Processing' },
         settled: { text: '已结算', status: 'Success' },
       },
       onFilter: true,
@@ -419,20 +723,32 @@ const SettlementBills: React.FC = () => {
     {
       title: '操作',
       valueType: 'option' as const,
+      fixed: 'right' as const,
       width: 220,
-      render: (_: any, record: any) => [
-        <a key="view" onClick={() => handleShowDetail(record)}>核销详情</a>,
-        access.canSettleExecute && record.settleStatus === 'pending' && (
-           <Popconfirm 
-             key="settle" 
-             title="确认已线下打款并标记为结算完成吗？" 
-             onConfirm={() => handleMarkSettled(record)}
-           >
-             <a style={{ color: '#52c41a' }}>标记已结算</a>
-           </Popconfirm>
-        ),
-        <a key="export" onClick={() => handleExportFlow(record)}>导出流水</a>,
-      ].filter(Boolean),
+      render: (_: any, record: any) => {
+        const actions: React.ReactNode[] = [
+          <a key="view" onClick={() => handleShowDetail(record)}>核销详情</a>,
+          <a key="export" onClick={() => handleExportFlow(record)}>导出流水</a>,
+        ];
+        if (access.canSettleExecute && record.settleStatus === 'pending') {
+          actions.splice(1, 0,
+            currentMonthArchived ? (
+              <Tooltip key="settle-disabled" title="该月已归档，无法操作">
+                <a style={{ color: '#d9d9d9', cursor: 'not-allowed' }}>标记已结算</a>
+              </Tooltip>
+            ) : (
+              <Popconfirm 
+                key="settle" 
+                title="确认已线下打款并标记为结算完成吗？" 
+                onConfirm={() => handleMarkSettled(record)}
+              >
+                <a style={{ color: '#52c41a' }}>标记已结算</a>
+              </Popconfirm>
+            ),
+          );
+        }
+        return actions;
+      },
     },
   ];
 
@@ -464,14 +780,14 @@ const SettlementBills: React.FC = () => {
             )
         },
         { 
-            title: '待结算代理数', 
+            title: '进行中代理数', 
             dataIndex: 'pendingAgentCount', 
             key: 'pendingAgentCount', 
             render: (v: number) => v > 0 ? (
                 <Badge count={v} style={{ backgroundColor: '#faad14' }} />
             ) : (
                 <span style={{ color: '#52c41a' }}>
-                    <CheckCircleOutlined /> 全部完成
+                    <CheckCircleOutlined /> 代理结算完成
                 </span>
             )
         },
@@ -485,10 +801,16 @@ const SettlementBills: React.FC = () => {
         {
             title: '操作',
             key: 'action',
+            fixed: 'right' as const,
+            width: 180,
             render: (_: any, record: any) => {
-                // 检查是否所有代理商都已结算（待结算代理数为0）
-                const allSettled = (record.pendingAgentCount || 0) === 0;
-                const canArchive = isAdmin && record.status !== 'archived' && allSettled;
+                const canArchive = isAdmin && record.status !== 'archived' && record.canArchive;
+                const reasonText =
+                  record.archiveReason === 'missing_imports'
+                    ? `还有 ${record.missingCount || 0} 张卡未上传本月状态`
+                    : record.archiveReason === 'pending_settlements'
+                      ? `还有 ${(record.pendingAgents || []).length || 0} 个代理未结算`
+                      : '当前月份暂不满足归档条件';
                 
                 return (
                     <Space>
@@ -496,19 +818,22 @@ const SettlementBills: React.FC = () => {
                             setTargetMonth(dayjs(record.month));
                             setViewMode('detail');
                         }}>查看明细</a>
+                        {isAdmin && record.status === 'archived' && <Tag>已归档</Tag>}
                         {isAdmin && record.status !== 'archived' && (
                             canArchive ? (
                                 <a style={{ color: '#ff4d4f' }} onClick={() => handleArchiveMonth(record)}>归档</a>
                             ) : (
-                                <a 
-                                    style={{ color: '#d9d9d9', cursor: 'not-allowed' }}
-                                    onClick={(e) => {
-                                        e.preventDefault();
-                                        message.warning(`该月份还有 ${record.pendingAgentCount || 0} 个代理商未结算，无法归档`);
-                                    }}
-                                >
-                                    归档
-                                </a>
+                                <Tooltip title={reasonText}>
+                                  <a 
+                                      style={{ color: '#d9d9d9', cursor: 'not-allowed' }}
+                                      onClick={(e) => {
+                                          e.preventDefault();
+                                          message.warning(reasonText);
+                                      }}
+                                  >
+                                      归档
+                                  </a>
+                                </Tooltip>
                             )
                         )}
                     </Space>
@@ -517,22 +842,31 @@ const SettlementBills: React.FC = () => {
         }
     ];
 
+    const summaryRows = Array.isArray(summaryData)
+      ? summaryData.filter((item: any) => item.status === summaryTab)
+      : [];
+    const processingCount = Array.isArray(summaryData)
+      ? summaryData.filter((item: any) => item.status === 'processing').length
+      : 0;
+    const archivedCount = Array.isArray(summaryData)
+      ? summaryData.filter((item: any) => item.status === 'archived').length
+      : 0;
+
     return (
         <ProTable
             headerTitle={
                 <Space>
                     <PieChartOutlined />
                     <span>各月度结算统计</span>
-                    <Tag>库中在管总卡量：{summaryData?.reduce((a: any, b: any) => a + b.totalCards, 0)} 张</Tag>
+                    <Tag>库中在管总卡量：{summaryRows.reduce((a: any, b: any) => a + b.totalCards, 0)} 张</Tag>
                 </Space>
             }
             loading={summaryLoading}
-            dataSource={summaryData?.filter((i: any) => 
-                activeTab === 'active' ? i.status === 'processing' : i.status === 'archived'
-            )}
+            dataSource={summaryRows}
             columns={listColumns}
             search={false}
             rowKey="month"
+            scroll={{ x: 'max-content' }}
             pagination={{ pageSize: 12 }}
             onRow={(record: any) => ({
                 onClick: () => {
@@ -546,11 +880,11 @@ const SettlementBills: React.FC = () => {
             toolbar={{
                 menu: {
                     type: 'tab',
-                    activeKey: activeTab,
-                    onChange: (key) => setActiveTab(key as 'active' | 'archived'),
+                    activeKey: summaryTab,
+                    onChange: (key) => setSummaryTab((key as 'processing' | 'archived') || 'processing'),
                     items: [
-                        { key: 'active', label: `进行中 (${summaryData?.filter((i: any) => i.status === 'processing').length || 0})` },
-                        { key: 'archived', label: `已归档 (${summaryData?.filter((i: any) => i.status === 'archived').length || 0})` },
+                        { key: 'processing', label: `进行中 (${processingCount})` },
+                        { key: 'archived', label: `已归档 (${archivedCount})` },
                     ]
                 }
             }}
@@ -560,10 +894,6 @@ const SettlementBills: React.FC = () => {
 
   // 渲染管理员明细视图
   const renderAdminView = () => {
-    // 添加调试信息
-    console.log('billList:', billList);
-    console.log('loading:', loading);
-    
     const filteredData = Array.isArray(billList) 
       ? billList.filter((item: any) => {
           if (statusFilter === 'pending') return item.settleStatus === 'pending';
@@ -614,7 +944,7 @@ const SettlementBills: React.FC = () => {
             <StatisticCard
               colSpan={{ xs: 24, sm: 12, md: 8, lg: 8, xl: 8, xxl: 8 }}
               statistic={{
-                title: '待结算代理数',
+                title: '进行中代理数',
                 value: pendingCount,
                 icon: <TeamOutlined style={{ color: '#1890ff' }} />,
               }}
@@ -657,7 +987,7 @@ const SettlementBills: React.FC = () => {
                <Button size="small" icon={<ArrowUpOutlined rotate={-90} />} onClick={() => setViewMode('list')}>返回列表</Button>
               <Title level={5} style={{ margin: 0 }}>代理商月度佣金汇总</Title>
               <Tag color="blue">{targetMonth.format('YYYY-MM')} 账期</Tag>
-              {archivedMonths.includes(targetMonth.format('YYYY-MM')) && <Tag color="default" icon={<CalendarOutlined />}>本月已归档</Tag>}
+              {archivedMonthList.includes(targetMonth.format('YYYY-MM')) && <Tag color="default" icon={<CalendarOutlined />}>本月已归档</Tag>}
             </Space>
           }
           loading={loading}
@@ -670,14 +1000,14 @@ const SettlementBills: React.FC = () => {
               selectedRowKeys,
               onChange: setSelectedRowKeys,
               getCheckboxProps: (record: any) => ({
-                disabled: record.settleStatus === 'settled',
+        disabled: getBillSettleStatus(record) === 'settled' || currentMonthArchived,
               }),
             } : undefined
           }
           search={{
               labelWidth: 'auto',
               defaultCollapsed: false,
-              span: { xs: 24, sm: 12, md: 8 },
+              span: { xs: 24, sm: 12, md: 8, lg: 8, xl: 8, xxl: 8 },
           }}
           options={{ density: true, fullScreen: true }}
           pagination={{ pageSize: 10 }}
@@ -697,7 +1027,7 @@ const SettlementBills: React.FC = () => {
                   icon={<FilterOutlined />}
                   onClick={() => setStatusFilter('pending')}
                 >
-                  待结算 ({pendingCount})
+                  进行中 ({pendingCount})
                 </Button>
                 <Button 
                   type={statusFilter === 'settled' ? 'primary' : 'default'}
@@ -716,6 +1046,7 @@ const SettlementBills: React.FC = () => {
                   type="primary"
                   icon={<CheckOutlined />}
                   onClick={handleBatchSettle}
+                  disabled={currentMonthArchived}
                 >
                   批量标记已结算 ({selectedRowKeys.length})
                 </Button>
@@ -747,17 +1078,93 @@ const SettlementBills: React.FC = () => {
 
   // 渲染代理商明细视图
   const renderAgentView = () => {
-    if (!billList || Array.isArray(billList)) {
+    if (isLeaderAgent) {
+      const teamRows = Array.isArray(scopedAgentBillList) ? scopedAgentBillList : [];
+      const totalIncome = teamRows.reduce((sum: number, row: any) => sum + Number(row.commission || 0), 0);
+      const pendingCount = teamRows.filter((row: any) => row.settleStatus === 'pending').length;
+      const totalCards = teamRows.reduce((sum: number, row: any) => sum + Number(row.totalCards || 0), 0);
+
+      if (!loading && teamRows.length === 0) {
         return (
+          <div style={{ textAlign: 'center' }}>
+            <Empty
+              description={billMessage?.includes('归档') ? '当前暂无未结算完成的账单' : (billMessage || '当前月份暂无结算账单')}
+              style={{ marginTop: 100 }}
+              image={Empty.PRESENTED_IMAGE_SIMPLE}
+            />
+            <Button type="link" onClick={() => setViewMode('list')}>返回月度看板</Button>
+          </div>
+        );
+      }
+
+      return (
+        <>
+          <ProCard gutter={[16, 16]} ghost style={{ marginBottom: 16 }}>
+            <StatisticCard.Group direction="row">
+              <StatisticCard
+                colSpan={{ xs: 24, sm: 12, md: 8 }}
+                statistic={{
+                  title: '团队总收入',
+                  value: totalIncome,
+                  prefix: '¥',
+                  precision: 2,
+                  icon: <DollarOutlined style={{ color: '#1677ff' }} />,
+                }}
+              />
+              <StatisticCard
+                colSpan={{ xs: 24, sm: 12, md: 8 }}
+                statistic={{
+                  title: '可查看代理数',
+                  value: teamRows.length,
+                  icon: <TeamOutlined style={{ color: '#722ed1' }} />,
+                }}
+              />
+              <StatisticCard
+                colSpan={{ xs: 24, sm: 12, md: 8 }}
+                statistic={{
+                  title: '团队办卡总数',
+                  value: totalCards,
+                  suffix: '张',
+                  icon: <FileTextOutlined style={{ color: '#52c41a' }} />,
+                }}
+              />
+            </StatisticCard.Group>
+          </ProCard>
+
+          <ProTable
+            headerTitle={
+              <Space wrap>
+                <Button size="small" icon={<ArrowUpOutlined rotate={-90} />} onClick={() => setViewMode('list')}>返回月度看板</Button>
+                <Title level={5} style={{ margin: 0 }}>团队收益明细</Title>
+                <Tag color="blue">{targetMonth.format('YYYY-MM')} 账期</Tag>
+                <Tag color={pendingCount > 0 ? 'processing' : 'success'}>
+                  {pendingCount > 0 ? `还有 ${pendingCount} 笔进行中` : '本月已全部结算'}
+                </Tag>
+              </Space>
+            }
+            loading={loading}
+            dataSource={teamRows}
+            columns={agentTeamColumns}
+            rowKey="agentId"
+            search={false}
+            pagination={{ pageSize: 10 }}
+            scroll={{ x: 'max-content' }}
+          />
+        </>
+      );
+    }
+
+    if (!isLevel3 || !normalizedAgentBill) {
+      return (
             <div style={{ textAlign: 'center' }}>
                 <Empty 
-                    description={billMessage?.includes('归档') ? '当前暂无未结算完成的账单' : (billMessage || "暂无账单数据")} 
+                    description={billMessage?.includes('归档') ? '当前暂无未结算完成的账单' : (billMessage || "当前月份暂无结算账单")} 
                     style={{ marginTop: 100 }} 
                     image={Empty.PRESENTED_IMAGE_SIMPLE}
                 />
                 <Button type="link" onClick={() => setViewMode('list')}>返回月度列表</Button>
             </div>
-        );
+      );
     }
     
     return (
@@ -766,14 +1173,14 @@ const SettlementBills: React.FC = () => {
              <Button icon={<ArrowUpOutlined rotate={-90} />} onClick={() => setViewMode('list')}>返回月度看板</Button>
         </div>
         <Badge.Ribbon 
-          text={archivedMonths.includes(targetMonth.format('YYYY-MM')) ? '已归档' : (billList.settleStatus === 'settled' ? '已结算' : '待结算')} 
-          color={archivedMonths.includes(targetMonth.format('YYYY-MM')) ? 'default' : (billList.settleStatus === 'settled' ? 'green' : 'orange')}
+      text={archivedMonthList.includes(targetMonth.format('YYYY-MM')) ? '已归档' : (getBillSettleStatus(normalizedAgentBill) === 'settled' ? '已结算' : '进行中')} 
+      color={archivedMonthList.includes(targetMonth.format('YYYY-MM')) ? 'default' : (getBillSettleStatus(normalizedAgentBill) === 'settled' ? 'green' : 'orange')}
         >
           <ProCard 
             title={<Space><FileTextOutlined /> 个人月度收益对账单</Space>} 
             extra={
               <Space>
-                {archivedMonths.includes(targetMonth.format('YYYY-MM')) && <Tag>已归档</Tag>}
+                {archivedMonthList.includes(targetMonth.format('YYYY-MM')) && <Tag>已归档</Tag>}
                 <Tag color="gold">{targetMonth.format('YYYY-MM')} 账期</Tag>
               </Space>
             }
@@ -781,23 +1188,23 @@ const SettlementBills: React.FC = () => {
           >
           <Row gutter={24} style={{ marginBottom: 32 }}>
             <Col span={8}>
-              <div style={{ padding: '16px 24px', background: '#fff7e6', borderRadius: 8 }}>
+              <div style={{ padding: '16px 24px', background: '#fff7e6', borderRadius: 16 }}>
                 <Text type="secondary">本月应收金额</Text>
                 <div style={{ fontSize: 32, fontWeight: 'bold', color: '#fa8c16', marginTop: 8 }}>
-                  ¥ {(billList.totalCommission || 0).toFixed(2)}
+                  ¥ {getBillCommission(normalizedAgentBill).toFixed(2)}
                 </div>
               </div>
             </Col>
             <Col span={16}>
               <Row gutter={16}>
                 <Col span={8}>
-                  <Statistic title="办卡总数" value={billList.totalCards || 0} suffix="张" />
+                  <Statistic title="办卡总数" value={normalizedAgentBill.totalCards || 0} suffix="张" />
                 </Col>
                 <Col span={8}>
-                  <Statistic title="正常在网" value={billList.activeCount || 0} valueStyle={{ color: '#52c41a' }} />
+                  <Statistic title="正常在网" value={getBillActiveCount(normalizedAgentBill)} valueStyle={{ color: '#52c41a' }} />
                 </Col>
                 <Col span={8}>
-                  <Statistic title="异常停机" value={billList.stoppedCount || 0} valueStyle={{ color: '#ff4d4f' }} />
+                  <Statistic title="异常停机" value={getBillStoppedCount(normalizedAgentBill)} valueStyle={{ color: '#ff4d4f' }} />
                 </Col>
               </Row>
             </Col>
@@ -805,17 +1212,17 @@ const SettlementBills: React.FC = () => {
 
           <Divider dashed />
           
-          <div style={{ background: '#fafafa', padding: 24, borderRadius: 8 }}>
+          <div style={{ background: '#fafafa', padding: 24, borderRadius: 16 }}>
             <Title level={5}><PieChartOutlined /> 办卡质量分析</Title>
             <div style={{ display: 'flex', alignItems: 'center', marginTop: 16 }}>
               <div style={{ flex: 1 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8 }}>
                   <Text>正常在网率</Text>
-                  <Text>{(( (billList.activeCount || 0) / (billList.totalCards || 1)) * 100).toFixed(1)}%</Text>
+                  <Text>{(((getBillActiveCount(normalizedAgentBill)) / (Number(normalizedAgentBill?.totalCards || 1))) * 100).toFixed(1)}%</Text>
                 </div>
-                <div style={{ height: 8, background: '#eee', borderRadius: 4, overflow: 'hidden' }}>
+                <div style={{ height: 8, background: '#eee', borderRadius: 16, overflow: 'hidden' }}>
                   <div style={{ 
-                    width: `${((billList.activeCount || 0) / (billList.totalCards || 1)) * 100}%`, 
+                    width: `${((getBillActiveCount(normalizedAgentBill)) / (Number(normalizedAgentBill?.totalCards || 1))) * 100}%`, 
                     height: '100%', 
                     background: '#52c41a' 
                   }} />
@@ -829,32 +1236,160 @@ const SettlementBills: React.FC = () => {
     );
   };
 
+  const renderSecondChargeView = () => {
+    const summary = secondChargeSummaryData || {
+      approvedCount: 0,
+      agentAmount: 0,
+      salespersonAmount: 0,
+      totalAmount: 0,
+      archived: false,
+    };
+    const pendingCount = secondChargeList.filter((item: any) => item.status === 'pending').length;
+    const returnedCount = secondChargeList.filter((item: any) => item.status === 'returned').length;
+    const approvedCount = secondChargeList.filter((item: any) => item.status === 'approved').length;
+
+    return (
+      <>
+        <ProCard gutter={[16, 16]} ghost style={{ marginBottom: 16 }}>
+          <StatisticCard.Group direction="row">
+            <StatisticCard
+              colSpan={{ xs: 24, sm: 12, md: 6, lg: 6 }}
+              statistic={{ title: '本月二充通过笔数', value: summary.approvedCount || 0, icon: <CheckCircleOutlined style={{ color: '#52c41a' }} /> }}
+            />
+            <StatisticCard
+              colSpan={{ xs: 24, sm: 12, md: 6, lg: 6 }}
+              statistic={{ title: '代理支出', value: summary.agentAmount || 0, prefix: '¥', precision: 2, icon: <DollarOutlined style={{ color: '#1677ff' }} /> }}
+            />
+            <StatisticCard
+              colSpan={{ xs: 24, sm: 12, md: 6, lg: 6 }}
+              statistic={{ title: '业务员支出', value: summary.salespersonAmount || 0, prefix: '¥', precision: 2, icon: <TeamOutlined style={{ color: '#722ed1' }} /> }}
+            />
+            <StatisticCard
+              colSpan={{ xs: 24, sm: 12, md: 6, lg: 6 }}
+              statistic={{ title: '二充总支出', value: summary.totalAmount || 0, prefix: '¥', precision: 2, icon: <PieChartOutlined style={{ color: '#fa8c16' }} /> }}
+            />
+          </StatisticCard.Group>
+        </ProCard>
+
+        <ProTable
+          headerTitle={
+            <Space wrap>
+              <Title level={5} style={{ margin: 0 }}>二充审批</Title>
+              <Tag color="blue">{targetMonth.format('YYYY-MM')} 月</Tag>
+              {summary.archived && <Tag>本月已归档</Tag>}
+            </Space>
+          }
+          rowKey="id"
+          loading={secondChargeLoading}
+          dataSource={secondChargeList}
+          search={false}
+          scroll={{ x: 'max-content' }}
+          pagination={{ pageSize: 10 }}
+          toolbar={{
+            filter: (
+              <Space>
+                <Button size="small" type={secondChargeStatusFilter === 'all' ? 'primary' : 'default'} onClick={() => setSecondChargeStatusFilter('all')}>全部 ({secondChargeList.length})</Button>
+                <Button size="small" type={secondChargeStatusFilter === 'pending' ? 'primary' : 'default'} onClick={() => setSecondChargeStatusFilter('pending')}>待审批 ({pendingCount})</Button>
+                <Button size="small" type={secondChargeStatusFilter === 'returned' ? 'primary' : 'default'} onClick={() => setSecondChargeStatusFilter('returned')}>退回修改 ({returnedCount})</Button>
+                <Button size="small" type={secondChargeStatusFilter === 'approved' ? 'primary' : 'default'} onClick={() => setSecondChargeStatusFilter('approved')}>已通过 ({approvedCount})</Button>
+              </Space>
+            ),
+          }}
+          columns={[
+            { title: '卡号', dataIndex: 'cardNo', width: 140, render: (val: any) => <Text copyable>{val}</Text> },
+            { title: '用户', dataIndex: 'userName', width: 120 },
+            { title: '申请人', dataIndex: 'submitterName', width: 120 },
+            { title: '角色', dataIndex: 'applicantRole', width: 100, render: (val: any) => ROLE_LABEL_MAP[val] || val },
+            { title: '分组', dataIndex: 'groupNames', width: 160, render: (val: any) => val || '-' },
+            { title: '业务员', dataIndex: 'salespersonName', width: 120, render: (val: any) => val || '-' },
+            { title: '代理金额', dataIndex: 'agentAmount', width: 100, render: (val: any) => `¥${Number(val || 0).toFixed(2)}` },
+            { title: '业务员金额', dataIndex: 'salespersonAmount', width: 110, render: (val: any) => `¥${Number(val || 0).toFixed(2)}` },
+            { title: '总额', dataIndex: 'totalAmount', width: 100, render: (val: any) => <Text strong>{`¥${Number(val || 0).toFixed(2)}`}</Text> },
+            { title: '提交时间', dataIndex: 'submittedAt', width: 160 },
+            { title: '审批月份', dataIndex: 'approvedMonth', width: 110, render: (val: any) => val || '-' },
+            {
+              title: '状态',
+              dataIndex: 'status',
+              width: 100,
+              render: (val: any) => {
+                const map: Record<string, { color: string; text: string }> = {
+                  pending: { color: 'processing', text: '待审批' },
+                  returned: { color: 'warning', text: '退回修改' },
+                  approved: { color: 'success', text: '已通过' },
+                };
+                const meta = map[val] || { color: 'default', text: val || '-' };
+                return <Tag color={meta.color}>{meta.text}</Tag>;
+              },
+            },
+            {
+              title: '操作',
+              width: 180,
+              fixed: 'right',
+              render: (_: any, record: any) => {
+                if (!canReviewSecondCharge) return <Text type="secondary">仅查看</Text>;
+                if (summary.archived || record.status !== 'pending') return <Text type="secondary">-</Text>;
+                return (
+                  <Space size={8}>
+                    <Popconfirm title="确认通过这笔二充？" onConfirm={() => handleReviewSecondCharge(record, 'approve')}>
+                      <a>通过</a>
+                    </Popconfirm>
+                    <a style={{ color: '#fa8c16' }} onClick={() => handleReviewSecondCharge(record, 'return')}>退回</a>
+                  </Space>
+                );
+              },
+            },
+          ]}
+        />
+      </>
+    );
+  };
+
   return (
     <PageContainer
       header={{
-        title: viewMode === 'list' ? '月度结算中心' : `${targetMonth.format('YYYY-MM')} 账期详情`,
-        subTitle: viewMode === 'list' ? '数据看板' : '代理商分润对账',
+        title: billMode === 'secondCharge'
+          ? '二充管理'
+          : viewMode === 'list'
+            ? '月度结算中心'
+            : `${targetMonth.format('YYYY-MM')} 账期详情`,
+        subTitle: billMode === 'secondCharge'
+          ? (isAdmin ? '查看和审核二充记录' : '查看自己的二充记录')
+          : viewMode === 'list'
+            ? '数据看板'
+            : '代理商分润对账',
         breadcrumb: {
-            items: [
-                { title: '结算系统' },
-                { title: '结算账单' },
-                viewMode === 'detail' ? { title: targetMonth.format('YYYY-MM'), onClick: () => setViewMode('list') } : null
-            ].filter(Boolean) as any
-        }
+          items: [
+            { title: '结算系统' },
+            { title: billMode === 'secondCharge' ? '二充管理' : '结算账单' },
+            billMode === 'commission' && viewMode === 'detail' ? { title: targetMonth.format('YYYY-MM'), onClick: () => setViewMode('list') } : null,
+          ].filter(Boolean) as any,
+        },
       }}
       style={{ minWidth: 320 }}
     >
-      {viewMode === 'list' ? renderMonthList() : (
-        isAdmin || currentUser?.role === 'level1' || currentUser?.role === 'level2' ? renderAdminView() : renderAgentView()
-      )}
+      <Tabs
+        activeKey={billMode}
+        onChange={(key) => setBillMode(key as 'commission' | 'secondCharge')}
+        items={[
+          { key: 'commission', label: '结算账单' },
+          { key: 'secondCharge', label: '二充记录' },
+        ]}
+        style={{ marginBottom: 16 }}
+      />
+
+      {billMode === 'secondCharge'
+        ? renderSecondChargeView()
+        : viewMode === 'list'
+          ? renderMonthList()
+          : (isAdmin ? renderAdminView() : renderAgentView())}
 
       <Modal
         title={
           <Space>
             <BlockOutlined style={{ color: '#1677ff' }} />
             <span>{currentRow?.agentName || ''} - {targetMonth.format('YYYY-MM')} 结算详情</span>
-            <Tag color={currentRow?.settleStatus === 'settled' ? 'success' : 'processing'}>
-              {currentRow?.settleStatus === 'settled' ? '已结算' : '待核销'}
+            <Tag color={getBillSettleStatus(currentRow) === 'settled' ? 'success' : 'processing'}>
+              {getBillSettleStatus(currentRow) === 'settled' ? '已结算' : '进行中'}
             </Tag>
           </Space>
         }
@@ -874,7 +1409,7 @@ const SettlementBills: React.FC = () => {
                 <Card size="small" bordered={false} className="premium-statistic-card">
                   <Statistic
                     title="本月结算总额"
-                    value={currentRow?.commission || 0}
+                    value={getBillCommission(currentRow)}
                     precision={2}
                     prefix="¥"
                     valueStyle={{ color: '#cf1322', fontWeight: 'bold' }}
@@ -885,7 +1420,7 @@ const SettlementBills: React.FC = () => {
                 <Card size="small" bordered={false}>
                   <Statistic
                     title="有效卡总数"
-                    value={currentRow?.activeCards || 0}
+                    value={getBillActiveCount(currentRow)}
                     suffix="张"
                   />
                 </Card>
@@ -911,6 +1446,7 @@ const SettlementBills: React.FC = () => {
               options={false}
               pagination={{ pageSize: 5 }}
               rowKey="id"
+              scroll={{ x: 'max-content' }}
               columns={[
                 { 
                   title: '终端手机号', 
@@ -934,7 +1470,7 @@ const SettlementBills: React.FC = () => {
                   )
                 },
                 { title: '权重', dataIndex: 'period', key: 'period', render: (val: any) => <Tag color="blue">存续第 {val} 月</Tag> },
-                { title: '金额', dataIndex: 'amount', key: 'amount', align: 'right', render: (val: any) => <Text type="danger" strong>¥ {val.toFixed(2)}</Text> },
+                { title: '金额', dataIndex: 'amount', key: 'amount', align: 'right', render: (val: any) => <Text type="danger" strong>¥ {Number(val || 0).toFixed(2)}</Text> },
               ]}
             />
           </div>
@@ -993,11 +1529,12 @@ const SettlementBills: React.FC = () => {
                 if (record.action === 'export') {
                   return `${record.count || 0} 条`;
                 }
-                return val ? `¥${val.toFixed(2)}` : '-';
+                return val ? `¥${Number(val).toFixed(2)}` : '-';
               }
             },
           ]}
           rowKey="id"
+          scroll={{ x: 'max-content' }}
           search={false}
           pagination={{ pageSize: 20 }}
           options={{ density: true }}

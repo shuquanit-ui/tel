@@ -14,6 +14,20 @@ export default [
     ],
   },
   {
+    path: '/account',
+    hideInMenu: true,
+    routes: [
+      {
+        path: '/account/center',
+        component: './Account/Center',
+      },
+      {
+        path: '/account/settings',
+        redirect: '/account/center',
+      },
+    ],
+  },
+  {
     path: '/workbench',
     name: '工作台',
     icon: 'dashboard',
@@ -21,9 +35,17 @@ export default [
     component: './Workbench',
   },
   {
+    path: '/guide',
+    name: '操作指南',
+    icon: 'book',
+    access: 'canShowGuide',
+    component: './Guide',
+  },
+  {
     path: '/ranking',
     name: '团队排名',
     icon: 'team',
+    access: 'canShowRankingView',
     component: './Ranking',
     hideInMenu: true,
   },
@@ -58,6 +80,12 @@ export default [
         access: 'canShowSettlementBills',
         component: './Settlement/Bills',
       },
+      {
+        path: '/settlement/second-charge',
+        name: '二充管理',
+        access: 'canShowSettlementSecondCharge',
+        component: './Settlement/SecondCharge',
+      },
     ],
   },
    {
@@ -73,11 +101,13 @@ export default [
       {
         path: '/ledger/list',
         name: '台账列表',
+        access: 'canShowLedgerList',
         component: './Ledger',
       },
       {
         path: '/ledger/entry',
         name: '卡片录入',
+        access: 'canShowLedgerEntry',
         component: './Ledger/Entry',
       },
     ],
@@ -95,11 +125,13 @@ export default [
       {
         path: '/audit/business',
         name: '业务操作日志',
+        access: 'canShowAuditBusiness',
         component: './Audit',
       },
       {
         path: '/audit/cards',
         name: '卡片专项日志',
+        access: 'canShowAuditCards',
         component: './Audit',
       },
     ],
@@ -113,21 +145,31 @@ export default [
       {
         path: '/admin/system-config',
         name: '系统配置',
+        access: 'canShowAdminSystemConfig',
         component: './Admin/SystemConfig',
+      },
+      {
+        path: '/admin/account-center',
+        name: '用户中心',
+        access: 'canShowAdminUserCenter',
+        component: './Admin/AccountCenter',
       },
       {
         path: '/admin/role-permission',
         name: '权限配置',
+        access: 'canShowAdminRolePermission',
         component: './Admin/RolePermission',
       },
       {
         path: '/admin/ranking-config',
         name: '排名配置',
+        access: 'canShowAdminRankingConfig',
         component: './Admin/RankingConfig',
       },
       {
         path: '/admin/ranking-view',
         name: '团队排名',
+        access: 'canShowRankingView',
         component: './Ranking',
       },
       {

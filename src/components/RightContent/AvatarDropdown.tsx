@@ -1,6 +1,5 @@
 import {
   LogoutOutlined,
-  SettingOutlined,
   UserOutlined,
 } from '@ant-design/icons';
 import { history, useModel } from '@umijs/max';
@@ -17,10 +16,12 @@ export type GlobalHeaderRightProps = {
   children?: React.ReactNode;
 };
 
-export const AvatarName = () => {
+export const AvatarName: React.FC<{ compact?: boolean }> = ({ compact = false }) => {
   const { initialState } = useModel('@@initialState');
   const { currentUser } = initialState || {};
-  return <span className="anticon">{currentUser?.name}</span>;
+  const rawName = currentUser?.name || '';
+  const displayName = compact && rawName ? (rawName.length <= 2 ? rawName : rawName.slice(-2)) : rawName;
+  return <span className="anticon">{displayName}</span>;
 };
 
 const useStyles = createStyles(({ token }) => {
@@ -68,6 +69,7 @@ export const AvatarDropdown: React.FC<GlobalHeaderRightProps> = ({
   const { styles } = useStyles();
 
   const { initialState, setInitialState } = useModel('@@initialState');
+  const isAdmin = initialState?.currentUser?.role === 'admin';
 
   const onMenuClick: MenuProps['onClick'] = (event) => {
     const { key } = event;
@@ -78,7 +80,12 @@ export const AvatarDropdown: React.FC<GlobalHeaderRightProps> = ({
       loginOut();
       return;
     }
-    history.push(`/account/${key}`);
+    if (key === 'center' || key === 'settings') {
+      if (isAdmin) {
+        history.push('/account/center');
+      }
+      return;
+    }
   };
 
   const loading = (
@@ -105,21 +112,18 @@ export const AvatarDropdown: React.FC<GlobalHeaderRightProps> = ({
 
   const menuItems = [
     ...(menu
+      ? isAdmin
       ? [
           {
             key: 'center',
             icon: <UserOutlined />,
-            label: '个人中心',
-          },
-          {
-            key: 'settings',
-            icon: <SettingOutlined />,
-            label: '个人设置',
+            label: '用户中心',
           },
           {
             type: 'divider' as const,
           },
         ]
+      : []
       : []),
     {
       key: 'logout',

@@ -67,6 +67,7 @@ export default defineConfig({
    * @description 一个不错的热更新组件，更新时可以保留 state
    */
   fastRefresh: true,
+  mfsu: false,
   //============== 以下都是max的插件配置 ===============
   /**
    * @name 数据流插件
@@ -83,9 +84,9 @@ export default defineConfig({
    * @name layout 插件
    * @doc https://umijs.org/docs/max/layout-menu
    */
-  title: 'Ant Design Pro',
+  title: '结算系统',
   layout: {
-    locale: true,
+    locale: false,
     ...defaultSettings,
   },
   /**
@@ -105,8 +106,7 @@ export default defineConfig({
     // default zh-CN
     default: 'zh-CN',
     antd: true,
-    // default true, when it is true, will use `navigator.language` overwrite default
-    baseNavigator: true,
+    baseNavigator: false,
   },
   /**
    * @name antd 插件
@@ -171,6 +171,7 @@ export default defineConfig({
   },
   requestRecord: {},
   exportStatic: {},
+  esbuildMinifyIIFE: true,
   define: {
     'process.env.CI': process.env.CI,
   },

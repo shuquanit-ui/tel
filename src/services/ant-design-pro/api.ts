@@ -4,12 +4,14 @@ import { request } from '@umijs/max';
 
 /** 获取当前的用户 GET /api/currentUser */
 export async function currentUser(options?: { [key: string]: any }) {
-  return request<{
+  const response = await request<{
+    success?: boolean;
     data: API.CurrentUser;
   }>('/api/currentUser', {
     method: 'GET',
     ...(options || {}),
   });
+  return response;
 }
 
 /** 退出登录接口 POST /api/login/outLogin */
@@ -22,7 +24,9 @@ export async function outLogin(options?: { [key: string]: any }) {
 
 /** 登录接口 POST /api/login/account */
 export async function login(body: API.LoginParams, options?: { [key: string]: any }) {
-  return request<API.LoginResult>('/api/login/account', {
+  const response = await request<
+    API.LoginResult | { success?: boolean; data?: API.LoginResult }
+  >('/api/login/account', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -30,6 +34,12 @@ export async function login(body: API.LoginParams, options?: { [key: string]: an
     data: body,
     ...(options || {}),
   });
+
+  if ('data' in response && response.data) {
+    return response.data;
+  }
+
+  return response as API.LoginResult;
 }
 
 /** 此处后端没有提供注释 GET /api/notices */

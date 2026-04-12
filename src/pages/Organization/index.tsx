@@ -1,5 +1,7 @@
 import {
   ApartmentOutlined,
+  AppstoreOutlined,
+  DeleteOutlined,
   EditOutlined,
   PlusOutlined,
   SearchOutlined,
@@ -10,12 +12,14 @@ import type { ActionType } from '@ant-design/pro-components';
 import {
   ModalForm,
   PageContainer,
+  ProFormCheckbox,
   ProFormDependency,
   ProFormSelect,
   ProFormText,
+  ProFormTextArea,
   ProTable,
 } from '@ant-design/pro-components';
-import { useAccess, useModel } from '@umijs/max';
+import { useModel } from '@umijs/max';
 import { useRequest } from 'ahooks';
 import {
   Badge,
@@ -25,6 +29,7 @@ import {
   Descriptions,
   Divider,
   Empty,
+  Grid,
   Input,
   Modal,
   message,
@@ -39,19 +44,47 @@ import {
 } from 'antd';
 import React, { useEffect, useMemo, useState } from 'react';
 
+const FRONTEND_ROLE_TO_BACKEND_ROLE: Record<'level1' | 'level2' | 'level3' | 'groupManager', 'lv1' | 'lv2' | 'lv3' | 'groupManager'> = {
+  level1: 'lv1',
+  level2: 'lv2',
+  level3: 'lv3',
+  groupManager: 'groupManager',
+};
+
+async function requestJson(url: string, init?: RequestInit) {
+  const res = await fetch(url, {
+    ...init,
+    headers: {
+      'Content-Type': 'application/json',
+      ...(init?.headers || {}),
+    },
+  });
+  const json = await res.json();
+
+  if (!res.ok || json?.success === false) {
+    throw new Error(json?.errorMessage || json?.message || '请求失败');
+  }
+
+  return json;
+}
+
 const Organization: React.FC = () => {
   const { initialState } = useModel('@@initialState');
   const currentUser = initialState?.currentUser;
-  const access = useAccess();
+  const screens = Grid.useBreakpoint();
+  const isMobile = !screens.md;
+  const isAdmin = currentUser?.role === 'admin';
+  const isLevel1 = currentUser?.role === 'level1';
+  const isLevel2 = currentUser?.role === 'level2';
+  const isGroupManager = currentUser?.role === 'groupManager';
   
-  const canAddUser = access.canAgentManage;
-  const canEditUser = access.canAgentManage;
-  const canDeleteUser = access.canAgentManage;
-  const isManager = currentUser?.role === 'level1' || currentUser?.role === 'admin';
-
+  const canAddUser = isAdmin;
+  const canEditUser = isAdmin;
+  const canDeleteUser = isAdmin;
   const [selectedKeys, setSelectedKeys] = useState<React.Key[]>([]);
   const [selectedNodeData, setSelectedNodeData] = useState<any>(null);
   const [activeTab, setActiveTab] = useState('users');
+  const [userSearchText, setUserSearchText] = useState('');
 
   const actionRef = React.useRef<ActionType>(null);
   const [modalVisible, setModalVisible] = useState(false);
@@ -59,6 +92,8 @@ const Organization: React.FC = () => {
   const [statsModalVisible, setStatsModalVisible] = useState(false);
   const [statsUser, setStatsUser] = useState<any>(null);
   const [editNodeVisible, setEditNodeVisible] = useState(false);
+  const [groupModalVisible, setGroupModalVisible] = useState(false);
+  const [currentGroup, setCurrentGroup] = useState<any>(null);
 
   // 获取部门树数据
   const {
@@ -70,35 +105,178 @@ const Organization: React.FC = () => {
     return res.json();
   });
 
+  const { data: settlementTemplateOptions } = useRequest(async () => {
+    const res = await fetch('/api/settings/settlement-templates');
+    const json = await res.json();
+    const items = Array.isArray(json?.items) ? json.items : [];
+    return items.map((item: any) => ({
+      label: item.name,
+      value: item.id,
+    }));
+  }, {
+    ready: isAdmin,
+  });
+
+  const { data: groupsResponse, refresh: refreshGroups } = useRequest(async () => {
+    const res = await fetch('/api/groups');
+    return res.json();
+  });
+
+  const groups = useMemo(() => (Array.isArray(groupsResponse?.data) ? groupsResponse.data : []), [groupsResponse]);
+  const groupOptions = useMemo(
+    () => groups.map((item: any) => ({ label: item.name, value: item.id })),
+    [groups],
+  );
+  const allLv1Departments = useMemo(() => {
+    return Array.isArray(depts?.data) ? depts.data.filter((item: any) => item.level === '大部门') : [];
+  }, [depts?.data]);
+
+  const availableLv1Departments = useMemo(() => {
+    const departments = allLv1Departments;
+    const occupiedDepartmentIds = new Set(
+      groups
+        .filter((group: any) => !currentGroup || group.id !== currentGroup.id)
+        .flatMap((group: any) => Array.isArray(group.departmentIds) ? group.departmentIds : []),
+    );
+    return departments
+      .filter((item: any) => !occupiedDepartmentIds.has(item.id) || currentGroup?.departmentIds?.includes(item.id))
+      .map((item: any) => ({ label: item.name, value: item.id }));
+  }, [allLv1Departments, currentGroup, groups]);
+
+  // 获取全量用户数据用于表单预览
+  const { data: allUsers, refresh: refreshAllUsers } = useRequest(async () => {
+    const res = await fetch('/api/users');
+    return res.json();
+  });
+
+  const activeUserIdSet = React.useMemo(() => {
+    const users = Array.isArray(allUsers?.data) ? allUsers.data : [];
+    return new Set(
+      users
+        .filter((user: any) => user?.status === 'enabled' || user?.isActive === true || user?.is_active === 1)
+        .map((user: any) => Number(user.id))
+        .filter((id: number) => Number.isFinite(id) && id > 0),
+    );
+  }, [allUsers]);
+  const activeUserNameSet = React.useMemo(() => {
+    const users = Array.isArray(allUsers?.data) ? allUsers.data : [];
+    return new Set(
+      users
+        .filter((user: any) => user?.status === 'enabled' || user?.isActive === true || user?.is_active === 1)
+        .map((user: any) => String(user.name || '').trim())
+        .filter((name: string) => Boolean(name)),
+    );
+  }, [allUsers]);
+  const hasLoadedUsers = Array.isArray(allUsers?.data);
+
+  const isUserActive = React.useCallback(
+    (userId?: number | null) => {
+      if (!hasLoadedUsers) return true;
+      if (!userId) return true;
+      return activeUserIdSet.has(Number(userId));
+    },
+    [activeUserIdSet, hasLoadedUsers],
+  );
+
+  const filterVisibleDepartments = React.useCallback(
+    (departments?: any[]) => (Array.isArray(departments) ? departments.filter((department: any) => isUserActive(department.managerId)) : []),
+    [isUserActive],
+  );
+
+  const filterVisibleTeams = React.useCallback(
+    (teams?: any[]) => (Array.isArray(teams) ? teams.filter((team: any) => isUserActive(team.leaderId)) : []),
+    [isUserActive],
+  );
+
+  const filterVisibleMembers = React.useCallback(
+    (members?: any[]) => (Array.isArray(members) ? members.filter((member: any) => activeUserNameSet.has(String(member))) : []),
+    [activeUserNameSet],
+  );
+
+  const toggleUserActive = React.useCallback(
+    async (userId: number, nextActive: boolean, successMessage: string) => {
+      await requestJson(`/api/users/${userId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          isActive: nextActive,
+        }),
+      });
+      message.success(successMessage);
+      actionRef.current?.reload();
+      refreshAllUsers();
+    },
+    [refreshAllUsers],
+  );
+
+
   useEffect(() => {
     if (depts?.data && depts.data.length > 0 && selectedKeys.length === 0) {
       setSelectedKeys(['all']);
-      setSelectedNodeData({ _type: 'all', name: '全部' });
+      setSelectedNodeData({ _type: 'all', name: isAdmin ? '全部' : isLevel1 ? '我的团队结构' : isLevel2 ? '我的小组结构' : isGroupManager ? '我负责的分组' : '我的可见范围' });
     }
-  }, [depts, selectedKeys.length]);
+  }, [depts, selectedKeys.length, isAdmin, isLevel1, isLevel2, isGroupManager]);
 
   const treeData = useMemo(() => {
+    const rootTitle = isAdmin ? '全部' : isLevel1 ? '我的团队结构' : isLevel2 ? '我的小组结构' : isGroupManager ? '我负责的分组' : '我的可见范围';
     const defaultNode = {
-      title: '全部',
+      title: rootTitle,
       key: 'all',
       icon: <ApartmentOutlined />,
-      data: { _type: 'all', name: '全部' },
+      data: { _type: 'all', name: rootTitle },
     };
     if (!depts?.data) return [defaultNode];
 
+    if (isGroupManager && groups.length > 0) {
+      return [
+        defaultNode,
+        ...groups.map((group: any) => ({
+          title: group.name,
+          key: `group-${group.id}`,
+          icon: <AppstoreOutlined style={{ color: '#722ed1' }} />,
+          data: { ...group, _type: 'group' },
+          children: filterVisibleDepartments(group.departments).map((department: any) => ({
+            title: department.name,
+            key: `dept-${department.id}`,
+            icon: <ApartmentOutlined />,
+            data: {
+              ...department,
+              _groupId: group.id,
+              _groupName: group.name,
+              _type: 'dept',
+            },
+            children: filterVisibleTeams(department.teams).map((team: any) => ({
+              title: team.name,
+              key: `team-${team.id || team.name}-${department.id}`,
+              icon: <TeamOutlined />,
+              data: {
+                ...team,
+                members: filterVisibleMembers(team.members),
+                _groupId: group.id,
+                _groupName: group.name,
+                _parentDept: department.name,
+                _parentManagerName: department.managerName,
+                _type: 'team',
+              },
+            })),
+          })),
+        })),
+      ];
+    }
+
     return [
       defaultNode,
-      ...depts.data.map((d: any) => ({
+      ...filterVisibleDepartments(depts.data).map((d: any) => ({
         title: d.name,
         key: `dept-${d.id}`,
         icon: <ApartmentOutlined />,
         data: { ...d, _type: 'dept' },
-        children: d.teams?.map((t: any) => ({
+        children: filterVisibleTeams(d.teams).map((t: any) => ({
           title: t.name,
           key: `team-${t.id || t.name}-${d.id}`,
           icon: <TeamOutlined />,
           data: {
             ...t,
+            members: filterVisibleMembers(t.members),
             _parentDept: d.name,
             _parentManagerName: d.managerName,
             _type: 'team',
@@ -106,7 +284,7 @@ const Organization: React.FC = () => {
         })),
       })),
     ];
-  }, [depts]);
+  }, [depts, groups, isAdmin, isLevel1, isLevel2, isGroupManager, filterVisibleDepartments, filterVisibleTeams, filterVisibleMembers]);
 
   const onSelect = (keys: React.Key[], info: any) => {
     if (keys.length > 0) {
@@ -114,6 +292,15 @@ const Organization: React.FC = () => {
       setSelectedNodeData(info.node.data);
     }
   };
+
+  const resetSelectedNode = React.useCallback(() => {
+    setSelectedKeys(['all']);
+    setSelectedNodeData({
+      _type: 'all',
+      name: isAdmin ? '全部' : isLevel1 ? '我的团队结构' : isLevel2 ? '我的小组结构' : isGroupManager ? '我负责的分组' : '我的可见范围',
+    });
+    setActiveTab('details');
+  }, [isAdmin, isLevel1, isLevel2, isGroupManager]);
 
   // 用户表格配置
   const columns = [
@@ -125,10 +312,14 @@ const Organization: React.FC = () => {
         level1: { text: '一级负责人', status: 'Processing' },
         level2: { text: '二级负责人', status: 'Success' },
         level3: { text: '三级人员', status: 'Default' },
+        groupManager: { text: '分组管理员', status: 'Warning' },
       },
     },
-    { title: '登录账号', dataIndex: 'account' },
-    { title: '支付宝账号', dataIndex: 'alipayAccount', render: (val: any) => val || '-' },
+    ...(isAdmin && !isMobile ? [{ title: '登录账号', dataIndex: 'account' }] : []),
+    ...(!isMobile ? [{ title: '支付宝账号', dataIndex: 'alipayAccount', render: (val: any) => val || '-' }] : []),
+    { title: '所属部门', dataIndex: 'deptName', render: (val: any) => val || '-', responsive: ['sm'] as any },
+    { title: '所属团队', dataIndex: 'teamName', render: (val: any) => val || '-', responsive: ['sm'] as any },
+    ...(!isMobile ? [{ title: '上级负责人', dataIndex: 'parentL1', render: (val: any, record: any) => val || record.parentL2 || '-' }] : []),
     {
       title: '状态',
       dataIndex: 'status',
@@ -139,11 +330,12 @@ const Organization: React.FC = () => {
         />
       ),
     },
-    { title: '创建日期', dataIndex: 'createdAt', valueType: 'date' as const },
-    {
+    ...(!isMobile ? [{ title: '创建日期', dataIndex: 'createdAt', valueType: 'date' as const }] : []),
+    ...(isAdmin ? [{
       title: '操作',
       valueType: 'option' as const,
-      width: 160,
+      fixed: 'right' as const,
+      width: isMobile ? 110 : 160,
       render: (_: any, record: any) => [
         <a
           key="view"
@@ -167,28 +359,59 @@ const Organization: React.FC = () => {
         ),
         canDeleteUser && (
           <Popconfirm
-            key="delete"
-            title="确定要删除该账户吗？"
+            key="toggle"
+            title={record.status === 'enabled' ? '确定要删除该账户吗？删除后会在组织结构中隐藏，可重新恢复。' : '确定要恢复该账户吗？'}
             onConfirm={async () => {
-              await fetch(`/api/users/${record.id}`, { method: 'DELETE' });
-              message.success('删除成功（模拟）');
-              actionRef.current?.reload();
+              await toggleUserActive(record.id, record.status !== 'enabled', record.status === 'enabled' ? '已删除' : '已恢复');
             }}
           >
-            <a style={{ color: 'red' }}>删除</a>
+            <a style={{ color: record.status === 'enabled' ? 'red' : '#1677ff' }}>
+              {record.status === 'enabled' ? '删除' : '恢复'}
+            </a>
           </Popconfirm>
         ),
       ].filter(Boolean),
-    },
+    }] : [{
+      title: '操作',
+      valueType: 'option' as const,
+      fixed: 'right' as const,
+      width: 88,
+      render: (_: any, record: any) => [
+        <a
+          key="view"
+          onClick={() => {
+            setStatsUser(record);
+            setStatsModalVisible(true);
+          }}
+        >
+          查看
+        </a>,
+      ],
+    }]),
   ];
 
-  // 获取全量用户数据用于表单预览
-  const { data: allUsers } = useRequest(async () => {
-    const res = await fetch('/api/users');
-    return res.json();
-  });
+  const editingInitialValues = React.useMemo(() => {
+    if (!currentRow) return {};
+    return {
+      ...currentRow,
+      parentId:
+        currentRow.role === 'level2'
+          ? currentRow.parentLv1Id ?? null
+          : currentRow.role === 'level3'
+            ? currentRow.parentLv2Id ?? null
+            : undefined,
+      role: currentRow.isGroupManager ? 'groupManager' : currentRow.role,
+      managedGroupIds: currentRow.managedGroupIds ?? [],
+      teamName: currentRow.teamName ?? '',
+      deptName: currentRow.deptName ?? '',
+    };
+  }, [currentRow]);
 
   // 部门/团队的详情看板面板
+  const panelCardStyle: React.CSSProperties = isMobile
+    ? { borderRadius: 24, overflow: 'hidden' }
+    : { height: 'calc(100vh - 180px)', overflowY: 'auto', borderRadius: 24 };
+
   const renderDetailCard = () => {
     if (!selectedNodeData || selectedNodeData._type === 'all')
       return (
@@ -217,10 +440,29 @@ const Organization: React.FC = () => {
                   修改名称
                 </Button>
               )}
+              {canDeleteUser && selectedNodeData.managerId ? (
+                <Popconfirm
+                  title="确定删除这个部门吗？"
+                  description="删除后会停用负责人账号，并从组织结构中隐藏。需要时可以重新恢复。"
+                  onConfirm={async () => {
+                    await toggleUserActive(selectedNodeData.managerId, false, '部门已删除');
+                    resetSelectedNode();
+                  }}
+                >
+                  <Button
+                    type="link"
+                    danger
+                    icon={<DeleteOutlined />}
+                    size="small"
+                  >
+                    删除部门
+                  </Button>
+                </Popconfirm>
+              ) : null}
             </Space>
           }
         >
-          <Descriptions column={2} style={{ marginBottom: 24 }}>
+          <Descriptions column={isMobile ? 1 : 2} style={{ marginBottom: 24 }}>
             <Descriptions.Item label="一级负责人">
               <Tag color="blue">{selectedNodeData.managerName}</Tag>
             </Descriptions.Item>
@@ -228,8 +470,8 @@ const Organization: React.FC = () => {
               <Tag color="processing">{selectedNodeData.currentTemplateId}</Tag>
             </Descriptions.Item>
           </Descriptions>
-          <Row gutter={[16, 16]}>
-            <Col span={8}>
+          <Row gutter={[12, 12]}>
+            <Col xs={12} md={8}>
               <Card
                 size="small"
                 style={{ background: '#e6f4ff', border: 'none' }}
@@ -240,7 +482,7 @@ const Organization: React.FC = () => {
                 />
               </Card>
             </Col>
-            <Col span={8}>
+            <Col xs={12} md={8}>
               <Card
                 size="small"
                 style={{ background: '#f6ffed', border: 'none' }}
@@ -251,7 +493,7 @@ const Organization: React.FC = () => {
                 />
               </Card>
             </Col>
-            <Col span={8}>
+            <Col xs={24} md={8}>
               <Card
                 size="small"
                 style={{ background: '#fff7e6', border: 'none' }}
@@ -264,18 +506,18 @@ const Organization: React.FC = () => {
             </Col>
           </Row>
           <Divider dashed style={{ margin: '16px 0' }} />
-          <Row gutter={[16, 16]}>
-            <Col span={8}>
+          <Row gutter={[12, 12]}>
+            <Col xs={12} md={8}>
               <Card size="small" style={{ background: '#e6f4ff', border: 'none' }}>
                 <Statistic title="本月开卡量" value={selectedNodeData.monthCards} valueStyle={{ color: '#1677FF' }} />
               </Card>
             </Col>
-            <Col span={8}>
+            <Col xs={12} md={8}>
               <Card size="small" style={{ background: '#f6ffed', border: 'none' }}>
                 <Statistic title="年度累计" value={selectedNodeData.yearCards} />
               </Card>
             </Col>
-            <Col span={8}>
+            <Col xs={24} md={8}>
               <Card size="small" style={{ background: '#fff7e6', border: 'none' }}>
                 <Statistic title="历史总计" value={selectedNodeData.totalCards} />
               </Card>
@@ -284,7 +526,74 @@ const Organization: React.FC = () => {
         </Card>
       );
     }
+    if (selectedNodeData._type === 'group') {
+      const visibleDepartments = filterVisibleDepartments(selectedNodeData.departments);
+      const visibleTeams = visibleDepartments.flatMap((department: any) => filterVisibleTeams(department.teams));
+      const visibleMembers = visibleTeams.flatMap((team: any) => filterVisibleMembers(team.members));
+      return (
+        <Card
+          bordered={false}
+          title={
+            <Space>
+              <TeamOutlined style={{ color: '#722ed1' }} />
+              <span>分组档案: {selectedNodeData.name}</span>
+              {isAdmin && (
+                <Button
+                  type="link"
+                  icon={<EditOutlined />}
+                  size="small"
+                  onClick={() => {
+                    setCurrentGroup(selectedNodeData);
+                    setGroupModalVisible(true);
+                  }}
+                >
+                  编辑分组
+                </Button>
+              )}
+            </Space>
+          }
+        >
+          <Descriptions column={isMobile ? 1 : 2} style={{ marginBottom: 24 }}>
+            <Descriptions.Item label="分组说明">{selectedNodeData.description || '未填写说明'}</Descriptions.Item>
+            <Descriptions.Item label="覆盖一级部门">
+              <Tag color="purple">{visibleDepartments.length || 0} 个</Tag>
+            </Descriptions.Item>
+          </Descriptions>
+          <Row gutter={[12, 12]}>
+            <Col xs={12} md={6}>
+              <Card size="small" style={{ background: '#f9f0ff', border: 'none' }}>
+                <Statistic title="部门数" value={visibleDepartments.length || 0} />
+              </Card>
+            </Col>
+            <Col xs={12} md={6}>
+              <Card size="small" style={{ background: '#e6f4ff', border: 'none' }}>
+                <Statistic title="团队数" value={visibleTeams.length || 0} />
+              </Card>
+            </Col>
+            <Col xs={12} md={6}>
+              <Card size="small" style={{ background: '#f6ffed', border: 'none' }}>
+                <Statistic title="成员数" value={visibleMembers.length || 0} />
+              </Card>
+            </Col>
+            <Col xs={12} md={6}>
+              <Card size="small" style={{ background: '#fff7e6', border: 'none' }}>
+                <Statistic title="本月开卡" value={selectedNodeData.monthCards || 0} />
+              </Card>
+            </Col>
+          </Row>
+          <Divider dashed style={{ margin: '16px 0' }} />
+          <Space wrap>
+            {visibleDepartments.map((department: any) => (
+              <Tag key={department.id} color="purple">
+                {department.name}
+              </Tag>
+            ))}
+          </Space>
+        </Card>
+      );
+    }
     if (selectedNodeData._type === 'team') {
+      const visibleMembers = filterVisibleMembers(selectedNodeData.members);
       return (
         <Card
           bordered={false}
@@ -302,10 +611,29 @@ const Organization: React.FC = () => {
                   修改名称
                 </Button>
               )}
+              {canDeleteUser && selectedNodeData.leaderId ? (
+                <Popconfirm
+                  title="确定删除这个团队吗？"
+                  description="删除后会停用负责人账号，并从组织结构中隐藏。需要时可以重新恢复。"
+                  onConfirm={async () => {
+                    await toggleUserActive(selectedNodeData.leaderId, false, '团队已删除');
+                    resetSelectedNode();
+                  }}
+                >
+                  <Button
+                    type="link"
+                    danger
+                    icon={<DeleteOutlined />}
+                    size="small"
+                  >
+                    删除团队
+                  </Button>
+                </Popconfirm>
+              ) : null}
             </Space>
           }
         >
-          <Descriptions column={2} style={{ marginBottom: 24 }}>
+          <Descriptions column={isMobile ? 1 : 2} style={{ marginBottom: 24 }}>
             <Descriptions.Item label="二级负责人">
               <Tag color="orange">{selectedNodeData.leaderName}</Tag>
             </Descriptions.Item>
@@ -313,18 +641,18 @@ const Organization: React.FC = () => {
               <Tag color="blue">{selectedNodeData._parentManagerName}</Tag>
             </Descriptions.Item>
           </Descriptions>
-          <Row gutter={[16, 16]} style={{ marginBottom: 24 }}>
-            <Col span={8}>
+          <Row gutter={[12, 12]} style={{ marginBottom: 24 }}>
+            <Col xs={12} md={8}>
               <Card size="small" style={{ background: '#e6f4ff', border: 'none' }}>
                 <Statistic title="本月开卡量" value={selectedNodeData.monthCards} valueStyle={{ color: '#1677FF' }} />
               </Card>
             </Col>
-            <Col span={8}>
+            <Col xs={12} md={8}>
               <Card size="small" style={{ background: '#f6ffed', border: 'none' }}>
                 <Statistic title="年度累计" value={selectedNodeData.yearCards} />
               </Card>
             </Col>
-            <Col span={8}>
+            <Col xs={24} md={8}>
               <Card size="small" style={{ background: '#fff7e6', border: 'none' }}>
                 <Statistic title="历史总计" value={selectedNodeData.totalCards} />
               </Card>
@@ -335,10 +663,10 @@ const Organization: React.FC = () => {
             plain
             style={{ marginTop: 24, marginBottom: 16 }}
           >
-            团队架构成员 ({selectedNodeData.members?.length || 0}人)
+            团队架构成员 ({visibleMembers.length || 0}人)
           </Divider>
           <Space wrap>
-            {selectedNodeData.members?.map((m: string) => (
+            {visibleMembers.map((m: string) => (
               <Tag key={m} color="blue" icon={<UserOutlined />}>
                 {m}
               </Tag>
@@ -352,15 +680,151 @@ const Organization: React.FC = () => {
 
   return (
     <PageContainer>
-      <Row gutter={24}>
+      {isAdmin || isGroupManager ? (
+        <Card
+          title={isGroupManager ? '我负责的分组' : '分组'}
+          extra={
+            isAdmin ? (
+              <Button
+                type="primary"
+                size="middle"
+                icon={<PlusOutlined />}
+                onClick={() => {
+                  setCurrentGroup(null);
+                  setGroupModalVisible(true);
+                }}
+              >
+                新建分组
+              </Button>
+            ) : null
+          }
+          style={{ borderRadius: 20, marginBottom: 12 }}
+          bodyStyle={{ padding: 12 }}
+        >
+          {groups.length > 0 ? (
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: isMobile ? '1fr' : 'repeat(3, minmax(0, 1fr))',
+                gap: 10,
+                width: '100%',
+              }}
+            >
+              {groups.map((group: any) => {
+                const visibleDepartments = filterVisibleDepartments(group.departments);
+                const visibleTeams = visibleDepartments.flatMap((department: any) => filterVisibleTeams(department.teams));
+                const visibleMembers = visibleTeams.flatMap((team: any) => filterVisibleMembers(team.members));
+                const isSelected = selectedNodeData?._type === 'group' && selectedNodeData?.id === group.id;
+                return (
+                  <div
+                    key={group.id}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => {
+                      setSelectedKeys([`group-${group.id}`]);
+                      setSelectedNodeData({ ...group, _type: 'group' });
+                      setActiveTab('details');
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' || event.key === ' ') {
+                        setSelectedKeys([`group-${group.id}`]);
+                        setSelectedNodeData({ ...group, _type: 'group' });
+                        setActiveTab('details');
+                      }
+                    }}
+                    style={{
+                      borderRadius: 14,
+                      border: isSelected ? '1px solid #9254de' : '1px solid #ebeef5',
+                      background: isSelected ? '#faf5ff' : '#fff',
+                      padding: isMobile ? '10px 12px' : '12px 14px',
+                      cursor: 'pointer',
+                      minWidth: 0,
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <Space size={6} wrap>
+                          <Tag color="purple" style={{ marginInlineEnd: 0 }}>分组</Tag>
+                          <Typography.Text strong ellipsis style={{ maxWidth: '100%', fontSize: 15 }}>
+                            {group.name}
+                          </Typography.Text>
+                        </Space>
+                        {group.description ? (
+                          <Typography.Text type="secondary" ellipsis style={{ display: 'block', marginTop: 6, fontSize: 12 }}>
+                            {group.description}
+                          </Typography.Text>
+                        ) : null}
+                        <Space size={6} wrap style={{ marginTop: 8 }}>
+                          <Tag style={{ marginInlineEnd: 0 }}>{visibleDepartments.length || 0} 个一级部门</Tag>
+                          <Tag style={{ marginInlineEnd: 0 }}>{visibleTeams.length || 0} 个团队</Tag>
+                          <Tag style={{ marginInlineEnd: 0 }}>{visibleMembers.length || 0} 名成员</Tag>
+                        </Space>
+                      </div>
+                      {isAdmin ? (
+                        <Space size={2} direction={isMobile ? 'vertical' : 'horizontal'}>
+                          <Button
+                            size="small"
+                            type="text"
+                            icon={<EditOutlined />}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              setCurrentGroup(group);
+                              setGroupModalVisible(true);
+                            }}
+                          >
+                            编辑
+                          </Button>
+                          <Popconfirm
+                            title="确定删除这个分组吗？"
+                            description="删除后不会影响部门和人员，只会解除分组关系。"
+                            onConfirm={async (event) => {
+                              event?.stopPropagation?.();
+                              try {
+                              await requestJson(`/api/groups/${group.id}`, { method: 'DELETE' });
+                              message.success('分组已删除');
+                              if (selectedNodeData?._type === 'group' && selectedNodeData?.id === group.id) {
+                                  resetSelectedNode();
+                                }
+                                refreshGroups();
+                              } catch (error) {
+                                message.error(error instanceof Error ? error.message : '删除失败');
+                              }
+                            }}
+                          >
+                            <Button
+                              size="small"
+                              type="text"
+                              danger
+                              icon={<DeleteOutlined />}
+                              onClick={(event) => event.stopPropagation()}
+                            >
+                              删除
+                            </Button>
+                          </Popconfirm>
+                        </Space>
+                      ) : null}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <Empty
+              image={Empty.PRESENTED_IMAGE_SIMPLE}
+              description={isAdmin ? '当前还没有分组，可直接创建第一组。' : '当前没有可见分组。'}
+            />
+          )}
+        </Card>
+      ) : null}
+      <Row gutter={[16, 16]}>
         <Col xs={24} sm={24} md={8} lg={6}>
           <Card
-            title="组织结构"
-            style={{ height: 'calc(100vh - 180px)', overflowY: 'auto' }}
+            title={isGroupManager ? (isMobile ? '分组筛选' : '分组结构') : isMobile ? '组织筛选' : '组织结构'}
+            style={panelCardStyle}
           >
             <Input
-              prefix={<SearchOutlined />}
-              placeholder="搜索部门或团队"
+              prefix={isGroupManager ? <AppstoreOutlined style={{ color: '#722ed1' }} /> : <SearchOutlined />}
+              placeholder={isGroupManager ? '搜索分组 / 一级部门 / 团队' : isMobile ? '搜索团队或成员' : '搜索部门或团队'}
               style={{ marginBottom: 16 }}
             />
             {deptsLoading ? (
@@ -382,20 +846,20 @@ const Organization: React.FC = () => {
         <Col xs={24} sm={24} md={16} lg={18}>
           <Card
             bodyStyle={{ padding: 0 }}
-            style={{ height: 'calc(100vh - 180px)', overflowY: 'auto' }}
+            style={panelCardStyle}
           >
             {/* 筛选提示标签 */}
             {selectedNodeData && selectedNodeData._type !== 'all' && (
-              <div style={{ padding: '12px 24px', background: '#e6f7ff', borderBottom: '1px solid #91d5ff' }}>
-                <Space>
+              <div style={{ padding: isMobile ? '12px 16px' : '12px 24px', background: '#e6f7ff', borderBottom: '1px solid #91d5ff' }}>
+                <Space wrap>
                   <Tag color="blue" closable onClose={() => {
                     setSelectedKeys(['all']);
-                    setSelectedNodeData({ _type: 'all', name: '全部' });
+                    setSelectedNodeData({ _type: 'all', name: isAdmin ? '全部' : isLevel1 ? '我的团队结构' : isLevel2 ? '我的小组结构' : isGroupManager ? '我负责的分组' : '我的可见范围' });
                   }}>
                     当前筛选：{selectedNodeData.name}
                   </Tag>
                   <Typography.Text type="secondary">
-                    显示 {selectedNodeData._type === 'dept' ? '部门' : '团队'} 下的所有成员
+                    {selectedNodeData._type === 'group' ? '显示该分组下所有一级部门与成员' : isGroupManager ? '显示当前负责分组下的可见成员' : '显示当前负责范围下的可见成员'}
                   </Typography.Text>
                 </Space>
               </div>
@@ -406,35 +870,86 @@ const Organization: React.FC = () => {
               onChange={setActiveTab}
               items={[
                 { key: 'details', label: '节点详情与看板' },
-                { key: 'users', label: '账号管理（全量名单）' },
+                { key: 'users', label: isAdmin ? '账号管理' : isLevel1 ? '代理列表' : isGroupManager ? '分组成员' : '团队成员' },
               ]}
-              style={{ padding: '0 24px' }}
+              size={isMobile ? 'small' : 'middle'}
+              style={{ padding: isMobile ? '0 12px' : '0 24px' }}
             />
-            <div style={{ padding: '0 24px 24px' }}>
+            <div style={{ padding: isMobile ? '0 12px 16px' : '0 24px 24px' }}>
               {activeTab === 'users' && (
                 <>
                   <ProTable
                     cardProps={{ ghost: true }}
-                    headerTitle="系统账号列表"
+                    headerTitle={isMobile ? undefined : (isAdmin ? '系统账号列表' : isLevel1 ? '团队代理列表' : isGroupManager ? '分组内成员列表' : '范围内成员列表')}
                     actionRef={actionRef}
                     rowKey="id"
-                    search={{ labelWidth: 'auto' }}
+                    search={isMobile ? false : { labelWidth: 'auto' }}
                     options={{
-                      density: true,
-                      fullScreen: true,
+                      density: !isMobile,
+                      fullScreen: !isMobile,
                       reload: true,
-                      setting: true,
+                      setting: !isMobile,
+                    }}
+                    form={{
+                      ignoreRules: true,
                     }}
                     columns={columns}
+                    scroll={{ x: 'max-content' }}
+                    pagination={{ pageSize: isMobile ? 6 : 10, showSizeChanger: !isMobile }}
                     params={{ selectedNode: selectedNodeData }}
+                    tableExtraRender={() =>
+                      isMobile ? (
+                        <div style={{ paddingBottom: 10 }}>
+                          <div
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              gap: 12,
+                              marginBottom: 10,
+                            }}
+                          >
+                            <Typography.Title level={4} style={{ margin: 0, fontSize: 18 }}>
+                              {isAdmin ? '系统账号列表' : isLevel1 ? '团队代理列表' : isGroupManager ? '分组内成员列表' : '范围内成员列表'}
+                            </Typography.Title>
+                            <Button
+                              type="text"
+                              style={{ paddingInline: 8 }}
+                              onClick={() => actionRef.current?.reload()}
+                            >
+                              刷新
+                            </Button>
+                          </div>
+                          <Space.Compact style={{ width: '100%' }}>
+                            <Input
+                              value={userSearchText}
+                              onChange={(event) => setUserSearchText(event.target.value)}
+                              placeholder="搜索姓名"
+                              allowClear
+                            />
+                            <Button type="primary" onClick={() => actionRef.current?.reload()}>
+                              查询
+                            </Button>
+                          </Space.Compact>
+                        </div>
+                      ) : undefined
+                    }
                     request={async (params) => {
                       const res = await fetch('/api/users');
                       const json = await res.json();
                       const node = params.selectedNode;
 
-                      let filteredData = json.data;
+                      let filteredData = Array.isArray(json?.data) ? json.data : [];
+                      const keyword = (isMobile ? userSearchText : params.name || '').trim();
                       if (node && node._type !== 'all') {
-                        if (node._type === 'dept') {
+                        if (node._type === 'group') {
+                          const teamLeaderIds = node.departments?.flatMap((dept: any) => dept.teams?.map((team: any) => team.leaderId) || []) || [];
+                          const allMemberNames = node.departments?.flatMap((dept: any) => dept.teams?.flatMap((team: any) => team.members) || []) || [];
+                          const managerIds = node.departments?.map((dept: any) => dept.managerId).filter(Boolean) || [];
+                          filteredData = json.data.filter(
+                            (u: any) => managerIds.includes(u.id) || teamLeaderIds.includes(u.id) || allMemberNames.includes(u.name),
+                          );
+                        } else if (node._type === 'dept') {
                           const teamLeaderIds =
                             node.teams?.map((t: any) => t.leaderId) || [];
                           const allMemberNames =
@@ -452,6 +967,11 @@ const Organization: React.FC = () => {
                               node.members?.includes(u.name),
                           );
                         }
+                      }
+                      if (keyword) {
+                        filteredData = filteredData.filter((user: any) =>
+                          String(user.name || '').includes(keyword),
+                        );
                       }
 
                       return {
@@ -481,53 +1001,75 @@ const Organization: React.FC = () => {
                     title={currentRow ? '编辑用户账户' : '新建用户账户'}
                     open={modalVisible}
                     onOpenChange={setModalVisible}
-                    initialValues={currentRow || {}}
+                    initialValues={editingInitialValues}
                     modalProps={{ destroyOnClose: true }}
-                    onFinish={async (values) => {
-                      if (!currentRow) {
-                        const newUserId = `u${Date.now()}`;
-                        await fetch('/api/users', {
-                          method: 'POST',
-                          headers: { 'Content-Type': 'application/json' },
-                          body: JSON.stringify({ ...values, id: newUserId }),
-                        });
+                  onFinish={async (values) => {
+                      const role = values.role as 'level1' | 'level2' | 'level3' | 'groupManager';
+                      const backendRole = FRONTEND_ROLE_TO_BACKEND_ROLE[role];
+                      try {
+                        if (!currentRow) {
+                          const createdUser = await requestJson('/api/users', {
+                            method: 'POST',
+                            body: JSON.stringify({
+                              name: values.name,
+                              role: backendRole,
+                              username: values.account,
+                              password: values.password,
+                              parentLv1Id: role === 'level2' ? values.parentId : undefined,
+                              parentLv2Id: role === 'level3' ? values.parentId : undefined,
+                              isGroupManager: role === 'groupManager',
+                              managedGroupIds: role === 'groupManager' ? values.managedGroupIds : undefined,
+                            }),
+                          });
 
-                        if (values.role === 'level1') {
-                          await fetch('/api/departments', {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
+                          if (role === 'level1') {
+                            await requestJson('/api/departments', {
+                              method: 'POST',
+                              body: JSON.stringify({
+                                name: values.deptName,
+                                level: 'lv1',
+                                ownerUserId: createdUser.id,
+                                settlementTemplateId: values.settlementTemplateId,
+                              }),
+                            });
+                          }
+
+                          if (role === 'level2') {
+                            await requestJson('/api/teams', {
+                              method: 'POST',
+                              body: JSON.stringify({
+                                managerId: values.parentId,
+                                leaderId: createdUser.id,
+                                name: values.teamName,
+                              }),
+                            });
+                          }
+
+                          message.success(
+                            role === 'level1'
+                              ? `新建账户成功，已自动关联创建顶级部门【${values.deptName}】`
+                              : role === 'level2'
+                                ? `新建账户成功，已自动关联创建属下小组【${values.teamName}】`
+                                : '新建账户成功',
+                          );
+                        } else {
+                          await requestJson(`/api/users/${currentRow.id}`, {
+                            method: 'PUT',
                             body: JSON.stringify({
-                              name: values.deptName,
-                              managerId: newUserId,
-                              managerName: values.name,
+                              name: values.name,
+                              username: values.account,
+                              password: values.password || undefined,
+                              parentLv1Id: role === 'level2' ? values.parentId : undefined,
+                              parentLv2Id: role === 'level3' ? values.parentId : undefined,
+                              isGroupManager: role === 'groupManager',
+                              managedGroupIds: role === 'groupManager' ? values.managedGroupIds : undefined,
                             }),
                           });
-                        } else if (values.role === 'level2') {
-                          await fetch('/api/teams', {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({
-                              managerId: values.parentId,
-                              name: values.teamName,
-                              leaderId: newUserId,
-                              leaderName: values.name,
-                            }),
-                          });
+                          message.success('编辑账户成功');
                         }
-
-                        let msg = '新建账户成功（模拟）';
-                        if (values.role === 'level1')
-                          msg = `新建账户成功，已自动关联创建顶级部门【${values.deptName}】`;
-                        if (values.role === 'level2')
-                          msg = `新建账户成功，已自动关联创建属下小组【${values.teamName}】`;
-                        message.success(msg);
-                      } else {
-                        await fetch(`/api/users/${currentRow.id}`, {
-                          method: 'PUT',
-                          headers: { 'Content-Type': 'application/json' },
-                          body: JSON.stringify(values),
-                        });
-                        message.success('编辑账户成功（模拟）');
+                      } catch (error) {
+                        message.error(error instanceof Error ? error.message : '保存失败');
+                        return false;
                       }
                       setModalVisible(false);
                       actionRef.current?.reload();
@@ -552,17 +1094,44 @@ const Organization: React.FC = () => {
                     <ProFormSelect
                       name="role"
                       label="账号级别"
+                      disabled={!!currentRow}
                       options={[
                         { label: '一级代理', value: 'level1' },
                         { label: '二级代理', value: 'level2' },
                         { label: '三级代理', value: 'level3' },
+                        { label: '分组管理员', value: 'groupManager' },
                       ]}
                     />
                     <ProFormDependency name={['role', 'parentId']}>
                       {({ role, parentId }) => {
                         if (!role) return null;
+                        if (role === 'groupManager') {
+                          return (
+                            <Space direction="vertical" style={{ width: '100%' }}>
+                              <ProFormSelect
+                                name="managedGroupIds"
+                                label="负责分组"
+                                mode="multiple"
+                                options={groupOptions}
+                                rules={[{ required: true, message: '请选择至少一个分组' }]}
+                                placeholder="一个分组管理员可管理多个分组"
+                              />
+                            </Space>
+                          );
+                        }
                         if (role === 'level1') {
-                           return <ProFormText name="deptName" label="所属部门名称" rules={[{ required: true }]} placeholder="如：销售部" />;
+                           return (
+                             <Space direction="vertical" style={{ width: '100%' }}>
+                               <ProFormText name="deptName" label="所属部门名称" rules={[{ required: true }]} placeholder="如：销售部" />
+                               <ProFormSelect
+                                 name="settlementTemplateId"
+                                 label="结算模板"
+                                 options={settlementTemplateOptions || []}
+                                 rules={[{ required: true, message: '请选择结算模板' }]}
+                                 placeholder="请选择结算模板"
+                               />
+                             </Space>
+                           );
                         }
                         return (
                           <Space direction="vertical" style={{ width: '100%' }}>
@@ -593,7 +1162,7 @@ const Organization: React.FC = () => {
                               />
                             )}
                             {parentId && (
-                              <Card size="small" style={{ background: '#f9f9f9', border: '1px solid #e8e8e8', borderRadius: 4 }}>
+                              <Card size="small" style={{ background: '#f9f9f9', border: '1px solid #e8e8e8', borderRadius: 'var(--tel-inner-card-radius)' }}>
                                 <Descriptions title="组织架构溯源预览" column={1} size="small" layout="horizontal">
                                   <Descriptions.Item label="直属主管">
                                     {(() => {
@@ -651,7 +1220,7 @@ const Organization: React.FC = () => {
                               throw new Error('账号已存在，请重新输入');
                             }
                           }
-                        }
+                        },
                       ]} 
                     />
                     <ProFormText 
@@ -675,7 +1244,14 @@ const Organization: React.FC = () => {
                         }
                       ]}
                     />
-                    {!currentRow && (
+                    {currentRow ? (
+                      <ProFormText.Password
+                        name="password"
+                        label="重置登录密码"
+                        placeholder="不填写则保持原密码不变"
+                        extra="管理员可在这里直接为该账号设置新密码"
+                      />
+                    ) : (
                       <ProFormText.Password
                         name="password"
                         label="初始登录密码"
@@ -696,11 +1272,11 @@ const Organization: React.FC = () => {
         open={statsModalVisible}
         onCancel={() => setStatsModalVisible(false)}
         footer={null}
-        width={400}
+        width={isMobile ? '92vw' : 400}
         destroyOnClose
       >
         <Descriptions column={1} style={{ marginBottom: 24 }}>
-          <Descriptions.Item label="账号">{statsUser?.account}</Descriptions.Item>
+          {isAdmin && <Descriptions.Item label="账号">{statsUser?.account}</Descriptions.Item>}
           <Descriptions.Item label="支付宝账号">{statsUser?.alipayAccount || '未配置'}</Descriptions.Item>
           <Descriptions.Item label="部门">{statsUser?.deptName}</Descriptions.Item>
           <Descriptions.Item label="团队">{statsUser?.teamName}</Descriptions.Item>
@@ -713,12 +1289,12 @@ const Organization: React.FC = () => {
               <Statistic title="本月开卡量" value={statsUser?.monthCards || 0} precision={0} valueStyle={{ color: '#1677ff' }} />
             </Card>
           </Col>
-          <Col span={12}>
+          <Col xs={12} md={12}>
             <Card size="small" style={{ background: '#f6ffed', border: 'none' }}>
               <Statistic title="年度累计" value={statsUser?.yearCards || 0} />
             </Card>
           </Col>
-          <Col span={12}>
+          <Col xs={12} md={12}>
             <Card size="small" style={{ background: '#fff7e6', border: 'none' }}>
               <Statistic title="历史总计" value={statsUser?.totalCards || 0} />
             </Card>
@@ -749,7 +1325,7 @@ const Organization: React.FC = () => {
             refreshDepts();
             setEditNodeVisible(false);
             return true;
-          } catch (e) {
+          } catch {
             message.error('修改失败');
             return false;
           }
@@ -766,6 +1342,60 @@ const Organization: React.FC = () => {
           ]}
           placeholder={`请输入新的${selectedNodeData?._type === 'dept' ? '部门' : '团队'}名称`}
         />
+      </ModalForm>
+
+      <ModalForm
+        title={currentGroup ? '编辑分组' : '新建分组'}
+        open={groupModalVisible}
+        onOpenChange={setGroupModalVisible}
+        initialValues={{
+          name: currentGroup?.name,
+          description: currentGroup?.description,
+          departmentIds: currentGroup?.departmentIds || [],
+          isActive: currentGroup?.isActive ?? true,
+        }}
+        modalProps={{ destroyOnClose: true }}
+        onFinish={async (values) => {
+          try {
+            if (currentGroup) {
+              await requestJson(`/api/groups/${currentGroup.id}`, {
+                method: 'PATCH',
+                body: JSON.stringify(values),
+              });
+              message.success('分组已更新');
+            } else {
+              await requestJson('/api/groups', {
+                method: 'POST',
+                body: JSON.stringify(values),
+              });
+              message.success('分组已创建');
+            }
+            refreshGroups();
+            setGroupModalVisible(false);
+            return true;
+          } catch (error) {
+            message.error(error instanceof Error ? error.message : '保存失败');
+            return false;
+          }
+        }}
+      >
+        <ProFormText name="name" label="分组名称" rules={[{ required: true, message: '请输入分组名称' }]} />
+        <ProFormTextArea name="description" label="分组说明" fieldProps={{ rows: 3 }} />
+        <ProFormSelect
+          name="departmentIds"
+          label="包含的一级部门"
+          mode="multiple"
+          options={availableLv1Departments}
+          rules={[{ required: true, message: '请至少选择一个一级部门' }]}
+          extra={
+            allLv1Departments.length === 0
+              ? '当前还没有一级部门，请先创建一级部门'
+              : availableLv1Departments.length === 0
+                ? '所有一级部门都已被其他分组占用'
+                : '已被其他分组使用的一级部门不会出现在这里'
+          }
+        />
+        <ProFormCheckbox name="isActive">启用分组</ProFormCheckbox>
       </ModalForm>
     </PageContainer>
   );

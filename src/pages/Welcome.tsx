@@ -23,7 +23,7 @@ const InfoCard: React.FC<{
       style={{
         backgroundColor: token.colorBgContainer,
         boxShadow: token.boxShadow,
-        borderRadius: '8px',
+        borderRadius: 24,
         fontSize: '14px',
         color: token.colorTextSecondary,
         lineHeight: '22px',
@@ -90,7 +90,7 @@ const Welcome: React.FC = () => {
     <PageContainer>
       <Card
         style={{
-          borderRadius: 8,
+          borderRadius: 24,
         }}
         styles={{
           body: {

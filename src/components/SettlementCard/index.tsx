@@ -11,13 +11,14 @@ import React, { useState } from 'react';
 import UserHierarchyPopover from '../UserHierarchyPopover';
 import styles from './index.less';
 
-const { Text } = Typography;
-
 export interface SettlementCycle {
   period: number;
   amount: number;
-  status: 'settled' | 'pending' | 'stopped' | 'error';
+  status: 'settled' | 'pending' | 'stopped' | 'partial' | 'error';
   date: string;
+  displayStatus?: 'pending_upload' | 'pending_settlement' | 'settled' | 'disqualified';
+  usageMonth?: string;
+  uploadMonth?: string;
 }
 
 export interface SettlementCardProps {
@@ -28,9 +29,12 @@ export interface SettlementCardProps {
   status: string;
   totalAmount: number;
   returnedAmount: number;
+  remainingPayableAmount?: number;
+  nextPendingAmount?: number;
   totalPeriods: number;
   returnedPeriods: number;
   settlementCycles: SettlementCycle[];
+  isNewCustomer?: boolean;
   hasBroadband?: boolean;
 }
 
@@ -43,24 +47,39 @@ const SettlementCard: React.FC<SettlementCardProps> = (props) => {
     status,
     totalAmount,
     returnedAmount,
+    remainingPayableAmount,
+    nextPendingAmount,
     totalPeriods,
     returnedPeriods,
     settlementCycles,
+    isNewCustomer,
     hasBroadband,
   } = props;
 
   const [expanded, setExpanded] = useState(false);
+  const cycles = Array.isArray(settlementCycles) ? settlementCycles : [];
+  const nextCycle = cycles.find((c) => c.displayStatus === 'pending_settlement' || c.displayStatus === 'pending_upload') || cycles.find((c) => c.status === 'pending');
+  const payableRemainingAmount = remainingPayableAmount ?? Math.max(Number(totalAmount || 0) - Number(returnedAmount || 0), 0);
 
   // 计算百分比
-  const percent = Math.round((returnedPeriods / totalPeriods) * 100);
+  const safeTotalPeriods = totalPeriods > 0 ? totalPeriods : 1;
+  const percent = totalPeriods > 0 ? Math.round((returnedPeriods / safeTotalPeriods) * 100) : 0;
 
   // 状态解析
   const getStatusInfo = (s: string) => {
     switch (s) {
+      case 'pending_upload':
+        return { label: '待上传', color: 'default', icon: <ClockCircleOutlined /> };
+      case 'pending_settlement':
+        return { label: '待结算', color: 'blue', icon: <ClockCircleOutlined /> };
+      case 'disqualified':
+        return { label: '无效/停机', color: 'error', icon: <ExclamationCircleOutlined /> };
       case 'stopped':
-        return { label: '已停发', color: 'default', icon: <ExclamationCircleOutlined /> };
+        return { label: '已停机', color: 'default', icon: <ExclamationCircleOutlined /> };
       case 'pending':
         return { label: '待返还', color: 'orange', icon: <ClockCircleOutlined /> };
+      case 'partial':
+        return { label: '部分发放', color: 'orange', icon: <InfoCircleOutlined /> };
       case 'settled':
         return { label: '已完成', color: 'gold', icon: <CheckCircleOutlined /> };
       default:
@@ -81,6 +100,9 @@ const SettlementCard: React.FC<SettlementCardProps> = (props) => {
           <Tag color={statusInfo.color} bordered={false} style={{ margin: 0, fontWeight: 600 }}>
             {statusInfo.label}
           </Tag>
+          {isNewCustomer && (
+            <Tag color="blue" bordered={false} style={{ margin: 0 }}>新客</Tag>
+          )}
           {hasBroadband && (
             <Tag color="cyan" bordered={false} style={{ margin: 0 }}>宽带</Tag>
           )}
@@ -104,16 +126,18 @@ const SettlementCard: React.FC<SettlementCardProps> = (props) => {
           <div className={styles.metricItem}>
             <span className={styles.label}>下返:</span>
             <span className={clsx(styles.value, styles.highlight)}>
-              {settlementCycles.find(c => c.status === 'pending')?.amount ? `¥${settlementCycles.find(c => c.status === 'pending')?.amount}` : '无'}
+              {Number(nextPendingAmount ?? nextCycle?.amount ?? 0) > 0 ? `¥${Number(nextPendingAmount ?? nextCycle?.amount ?? 0)}` : '无'}
             </span>
           </div>
           <div className={styles.metricItem}>
-            <span className={styles.label}>末结:</span>
-            <span className={styles.value}>{returnedPeriods === totalPeriods ? '已结清' : '未结'}</span>
+            <span className={styles.label}>未结:</span>
+            <span className={styles.value}>
+              {payableRemainingAmount > 0 ? `¥${payableRemainingAmount}` : '¥0'}
+            </span>
           </div>
           <div className={styles.metricItem}>
             <span className={styles.label}>进度:</span>
-            <span className={styles.value}>{returnedPeriods}/{totalPeriods}期</span>
+            <span className={styles.value}>{returnedPeriods}/{totalPeriods || 0}期</span>
           </div>
           <div className={styles.metricItem}>
             <span className={styles.label}>已返:</span>
@@ -145,22 +169,33 @@ const SettlementCard: React.FC<SettlementCardProps> = (props) => {
         <div className={styles.expandSection} onClick={(e) => e.stopPropagation()}>
           <Timeline
             mode="left"
-            items={settlementCycles.map((item) => ({
-              label: <span style={{ fontSize: '14px', color: '#8c8c8c' }}>{item.period}期</span>,
-              color: item.status === 'settled' ? 'green' : item.status === 'stopped' ? 'red' : 'gray',
-              children: (
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '14px' }}>
-                  <Space size={8}>
-                    <Badge 
-                      status={item.status === 'settled' ? 'success' : item.status === 'stopped' ? 'error' : 'default'} 
-                      text={item.status === 'settled' ? '已到账' : item.status === 'stopped' ? '关停' : '待结算'}
-                    />
-                    <Typography.Text strong>¥{item.amount}</Typography.Text>
-                  </Space>
-                  <Typography.Text type="secondary" style={{ fontSize: '14px' }}>{item.date}</Typography.Text>
-                </div>
-              ),
-            }))}
+            items={cycles.map((item) => {
+              const timelineMeta = item.status === 'stopped'
+                ? { color: 'red' as const, badge: 'error' as const, text: '已停机' }
+                : item.displayStatus === 'settled'
+                  ? { color: 'green' as const, badge: 'success' as const, text: '已结算' }
+                : item.displayStatus === 'disqualified'
+                  ? { color: 'red' as const, badge: 'error' as const, text: '无效/停机' }
+                  : item.displayStatus === 'pending_settlement'
+                    ? { color: 'blue' as const, badge: 'processing' as const, text: '待结算' }
+                    : { color: 'gray' as const, badge: 'default' as const, text: '待上传' };
+
+              return {
+                label: <span style={{ fontSize: '14px', color: '#8c8c8c' }}>{item.period}期</span>,
+                color: timelineMeta.color,
+                children: (
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '14px' }}>
+                    <Space size={8}>
+                      <Badge status={timelineMeta.badge} text={timelineMeta.text} />
+                      <Typography.Text strong>¥{item.amount}</Typography.Text>
+                    </Space>
+                    <Typography.Text type="secondary" style={{ fontSize: '14px' }}>
+                      {item.usageMonth ? `${item.usageMonth}` : item.date}
+                    </Typography.Text>
+                  </div>
+                ),
+              };
+            })}
           />
         </div>
       )}

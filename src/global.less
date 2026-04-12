@@ -57,12 +57,60 @@ body,
 .ant-layout {
   min-height: 100vh;
 }
+
+:root {
+  --tel-page-card-radius: 24px;
+  --tel-inner-card-radius: 16px;
+}
+
 .ant-pro-sider.ant-layout-sider.ant-pro-sider-fixed {
   left: unset;
 }
 
+.ant-pro-global-header-right {
+  width: auto !important;
+  min-width: 0 !important;
+  flex: 0 0 auto !important;
+  justify-content: flex-end !important;
+}
+
+.ant-pro-global-header-right > * {
+  flex: 0 0 auto;
+}
+
+.ant-pro-global-header-right .ant-space {
+  gap: 10px !important;
+}
+
 canvas {
   display: block;
+}
+
+.ant-card,
+.ant-pro-card,
+.ant-pro-table-search,
+.ant-pro-table-list-toolbar-search {
+  border-radius: 24px !important;
+  overflow: hidden;
+}
+
+.ant-card .ant-card,
+.ant-card-small,
+.ant-pro-card .ant-card-small {
+  border-radius: 16px !important;
+  overflow: hidden;
+}
+
+.ant-card-head,
+.ant-card-cover img {
+  border-top-left-radius: inherit;
+  border-top-right-radius: inherit;
+}
+
+.ant-card-body,
+.ant-card-actions {
+  border-bottom-left-radius: inherit;
+  border-bottom-right-radius: inherit;
 }
 
 body {
@@ -77,6 +125,124 @@ ol {
 }
 
 @media (max-width: 768px) {
+  .ant-pro-page-container-warp-page-header {
+    padding-inline: 14px !important;
+    padding-block: 10px !important;
+  }
+
+  .ant-pro-page-container-children-container,
+  .ant-pro-page-container-children-content {
+    padding-inline: 10px !important;
+    padding-block-start: 10px !important;
+  }
+
+  .ant-pro-global-header {
+    padding-inline: 14px !important;
+  }
+
+  .ant-pro-global-header-right {
+    transform-origin: right center !important;
+  }
+
+  .ant-pro-global-header-header-actions {
+    gap: 8px;
+  }
+
+  .ant-pro-global-header-collapsed-button,
+  .ant-pro-global-header-logo {
+    transform: scale(0.94);
+    transform-origin: center;
+  }
+
+  .ant-pro-global-header-right {
+    transform: scale(0.94);
+    transform-origin: right center !important;
+  }
+
+  .ant-card {
+    border-radius: 18px;
+  }
+
+  .ant-pro-card,
+  .ant-pro-table-search,
+  .ant-pro-table-list-toolbar-search {
+    border-radius: 18px !important;
+  }
+
+  .ant-card-head {
+    min-height: 46px !important;
+    padding: 0 14px !important;
+  }
+
+  .ant-card-head-title,
+  .ant-card-extra {
+    padding: 12px 0 !important;
+  }
+
+  .ant-statistic-content {
+    line-height: 1.1;
+  }
+
+  .ant-statistic-content-value {
+    font-size: 24px;
+  }
+
+  .ant-statistic-content-prefix {
+    margin-inline-end: 4px;
+  }
+
+  .ant-pro-table-list-toolbar {
+    padding-inline: 0 !important;
+  }
+
+  .ant-pro-table-search {
+    margin-block-end: 8px !important;
+    padding: 12px !important;
+    border-radius: 16px !important;
+  }
+
+  .ant-pro-table-search .ant-row {
+    row-gap: 8px !important;
+  }
+
+  .ant-pro-table-search .ant-form-item {
+    margin-bottom: 8px !important;
+  }
+
+  .ant-pro-table-search .ant-form-item-label {
+    padding-bottom: 4px !important;
+  }
+
+  .ant-pro-card .ant-pro-table-search-query-filter-actions {
+    margin-top: 0 !important;
+  }
+
+  .ant-pro-card .ant-tabs-top > .ant-tabs-nav {
+    margin-bottom: 6px !important;
+  }
+
+  .ant-tabs-top > .ant-tabs-nav {
+    margin-bottom: 8px !important;
+  }
+
+  .ant-list-item {
+    padding-block: 10px !important;
+  }
+
+  .ant-descriptions-bordered .ant-descriptions-item-label,
+  .ant-descriptions-bordered .ant-descriptions-item-content {
+    padding: 10px 12px !important;
+  }
+
+  .ant-modal .ant-modal-content {
+    padding: 16px !important;
+    border-radius: 18px !important;
+  }
+
+  .ant-modal .ant-modal-header {
+    margin-bottom: 12px !important;
+  }
+
   .ant-table {
     width: 100%;
     overflow-x: auto;

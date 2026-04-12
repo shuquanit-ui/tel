@@ -15,13 +15,45 @@ const { TabPane } = Tabs;
 /**
  * 权限定义常量
  */
-const MENU_OPTIONS = [
-  { label: '工作台 (Dashboard)', value: 'workbench' },
-  { label: '卡平台账 (Ledger)', value: 'ledger' },
-  { label: '组织管理 (Organization)', value: 'organization' },
-  { label: '结算中心 (Settlement)', value: 'settlement' },
-  { label: '审计日志 (Audit)', value: 'audit' },
-  { label: '系统管理 (Admin)', value: 'admin' },
+const MENU_GROUPS = [
+  {
+    title: '工作台与组织',
+    options: [
+      { label: '工作台', value: 'workbench' },
+      { label: '组织管理', value: 'organization' },
+      { label: '账号管理', value: 'organization_users' },
+    ],
+  },
+  {
+    title: '结算模块',
+    options: [
+      { label: '结算管理', value: 'settlement' },
+      { label: '结算配置', value: 'settlement_config' },
+      { label: '月结对账', value: 'settlement_monthly' },
+      { label: '结算账单', value: 'settlement_bills' },
+    ],
+  },
+  {
+    title: '台账与审计',
+    options: [
+      { label: '台账管理', value: 'ledger' },
+      { label: '台账列表', value: 'ledger_list' },
+      { label: '卡片录入页', value: 'ledger_entry' },
+      { label: '审计中心', value: 'audit' },
+      { label: '业务操作日志', value: 'audit_business' },
+      { label: '卡片专项日志', value: 'audit_cards' },
+    ],
+  },
+  {
+    title: '系统管理',
+    options: [
+      { label: '系统管理', value: 'admin' },
+      { label: '系统配置', value: 'admin_system_config' },
+      { label: '权限配置', value: 'admin_role_permission' },
+      { label: '排名配置', value: 'admin_ranking_config' },
+      { label: '团队排名页', value: 'ranking_view' },
+    ],
+  },
 ];
 
 const ACTION_OPTIONS = [
@@ -48,7 +80,7 @@ const RolePermission: React.FC = () => {
   // 当角色切换或数据加载时，更新编辑状态
   useEffect(() => {
     if (roleData?.data) {
-      const current = roleData.data.find((item: any) => item.role === activeRole);
+      const current = (Array.isArray(roleData?.data) ? roleData.data : []).find((item: any) => item.role === activeRole);
       if (current) {
         setEditingPermissions(JSON.parse(JSON.stringify(current.permissions)));
       } else {
@@ -135,15 +167,22 @@ const RolePermission: React.FC = () => {
                 value={editingPermissions.menus}
                 onChange={(vals) => handlePermissionChange('menus', vals as string[])}
               >
-                <Row gutter={[16, 16]}>
-                  {MENU_OPTIONS.map((opt) => (
-                    <Col span={8} key={opt.value}>
-                      <Card size="small" hoverable>
-                        <Checkbox value={opt.value}>{opt.label}</Checkbox>
-                      </Card>
-                    </Col>
+                <Space direction="vertical" style={{ width: '100%' }} size="middle">
+                  {MENU_GROUPS.map((group) => (
+                    <div key={group.title}>
+                      <div style={{ marginBottom: 12, fontWeight: 600 }}>{group.title}</div>
+                      <Row gutter={[16, 16]}>
+                        {group.options.map((opt) => (
+                          <Col span={8} key={opt.value}>
+                            <Card size="small" hoverable>
+                              <Checkbox value={opt.value}>{opt.label}</Checkbox>
+                            </Card>
+                          </Col>
+                        ))}
+                      </Row>
+                    </div>
                   ))}
-                </Row>
+                </Space>
               </Checkbox.Group>
             </ProCard>
 

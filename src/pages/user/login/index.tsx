@@ -15,14 +15,15 @@ import {
 import {
   FormattedMessage,
   Helmet,
-  SelectLang,
+  history,
   useIntl,
   useModel,
 } from '@umijs/max';
-import { Alert, App, Tabs } from 'antd';
+import { App, Tabs } from 'antd';
 import { createStyles } from 'antd-style';
 import React, { useState } from 'react';
 import { flushSync } from 'react-dom';
+import type { AxiosError } from 'axios';
 import { Footer } from '@/components';
 import { login } from '@/services/ant-design-pro/api';
 import { getFakeCaptcha } from '@/services/ant-design-pro/login';
@@ -39,17 +40,6 @@ const useStyles = createStyles(({ token }) => {
       transition: 'color 0.3s',
       '&:hover': {
         color: token.colorPrimaryActive,
-      },
-    },
-    lang: {
-      width: 42,
-      height: 42,
-      lineHeight: '42px',
-      position: 'fixed',
-      right: 16,
-      borderRadius: token.borderRadius,
-      ':hover': {
-        backgroundColor: token.colorBgTextHover,
       },
     },
     container: {
@@ -85,33 +75,9 @@ const ActionIcons = () => {
   );
 };
 
-const Lang = () => {
-  const { styles } = useStyles();
-
-  return (
-    <div className={styles.lang} data-lang>
-      {SelectLang && <SelectLang />}
-    </div>
-  );
-};
-
-const LoginMessage: React.FC<{
-  content: string;
-}> = ({ content }) => {
-  return (
-    <Alert
-      style={{
-        marginBottom: 24,
-      }}
-      title={content}
-      type="error"
-      showIcon
-    />
-  );
-};
-
 const Login: React.FC = () => {
   const [userLoginState, setUserLoginState] = useState<API.LoginResult>({});
+  const [loginErrorMessage, setLoginErrorMessage] = useState<string>('');
   const [type, setType] = useState<string>('account');
   const { initialState, setInitialState } = useModel('@@initialState');
   const { styles } = useStyles();
@@ -132,6 +98,7 @@ const Login: React.FC = () => {
 
   const handleSubmit = async (values: API.LoginParams) => {
     try {
+      setLoginErrorMessage('');
       // 登录
       const msg = await login({ ...values, type });
       if (msg.status === 'ok') {
@@ -140,21 +107,45 @@ const Login: React.FC = () => {
           defaultMessage: '登录成功！',
         });
         message.success(defaultLoginSuccessMessage);
-        await fetchUserInfo();
+        if ((msg as API.LoginResult & { user?: API.CurrentUser }).user) {
+          const loginUser = (msg as API.LoginResult & { user?: API.CurrentUser }).user;
+          flushSync(() => {
+            setInitialState((s) => ({
+              ...s,
+              currentUser: loginUser,
+            }));
+          });
+        } else {
+          await fetchUserInfo();
+        }
         const urlParams = new URL(window.location.href).searchParams;
-        window.location.href = urlParams.get('redirect') || '/';
+        history.push(urlParams.get('redirect') || '/');
         return;
       }
       console.log(msg);
       // 如果失败去设置用户错误信息
+      setLoginErrorMessage(
+        (msg as API.LoginResult & { errorMessage?: string }).errorMessage || '',
+      );
       setUserLoginState(msg);
     } catch (error) {
+      const axiosError = error as AxiosError<{ errorMessage?: string; message?: string }>;
+      const serverMessage =
+        axiosError.response?.data?.errorMessage ||
+        axiosError.response?.data?.message ||
+        '';
       const defaultLoginFailureMessage = intl.formatMessage({
         id: 'pages.login.failure',
         defaultMessage: '登录失败，请重试！',
       });
+      const finalMessage = serverMessage || defaultLoginFailureMessage;
       console.log(error);
-      message.error(defaultLoginFailureMessage);
+      setLoginErrorMessage(finalMessage);
+      setUserLoginState({
+        status: 'error',
+        type,
+      } as API.LoginResult);
+      message.error(finalMessage);
     }
   };
   const { status, type: loginType } = userLoginState;
@@ -170,7 +161,6 @@ const Login: React.FC = () => {
           {initialState?.systemConfig?.title && ` - ${initialState?.systemConfig?.title}`}
         </title>
       </Helmet>
-      <Lang />
       <div
         style={{
           flex: '1',
@@ -196,14 +186,6 @@ const Login: React.FC = () => {
             await handleSubmit(values as API.LoginParams);
           }}
         >
-          {status === 'error' && loginType === 'account' && (
-            <LoginMessage
-              content={intl.formatMessage({
-                id: 'pages.login.accountLogin.errorMessage',
-                defaultMessage: '账户或密码错误(admin/ant.design)',
-              })}
-            />
-          )}
           {type === 'account' && (
             <>
               <ProFormText
@@ -214,7 +196,7 @@ const Login: React.FC = () => {
                 }}
                 placeholder={intl.formatMessage({
                   id: 'pages.login.username.placeholder',
-                  defaultMessage: '用户名: admin or user',
+                  defaultMessage: '请输入登录账号',
                 })}
                 rules={[
                   {
@@ -236,7 +218,7 @@ const Login: React.FC = () => {
                 }}
                 placeholder={intl.formatMessage({
                   id: 'pages.login.password.placeholder',
-                  defaultMessage: '密码: ant.design',
+                  defaultMessage: '请输入登录密码',
                 })}
                 rules={[
                   {

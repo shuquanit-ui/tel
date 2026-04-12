@@ -70,17 +70,22 @@ export const errorConfig: RequestConfig = {
           }
         }
       } else if (error.response) {
-        // Axios 的错误
-        // 请求成功发出且服务器也响应了状态码，但状态代码超出了 2xx 的范围
-        message.error(`Response status:${error.response.status}`);
+        const responseMessage =
+          error.response?.data?.errorMessage ||
+          error.response?.data?.message;
+        const status = Number(error.response.status);
+        if (responseMessage) {
+          message.error(responseMessage);
+          return;
+        }
+        if (!status) {
+          return;
+        }
+        message.error(`请求失败（${status}）`);
       } else if (error.request) {
-        // 请求已经成功发起，但没有收到响应
-        // \`error.request\` 在浏览器中是 XMLHttpRequest 的实例，
-        // 而在node.js中是 http.ClientRequest 的实例
-        message.error('None response! Please retry.');
+        message.error('网络连接异常，请稍后重试');
       } else {
-        // 发送请求时出了点问题
-        message.error('Request error, please retry.');
+        message.error(error?.message || '请求异常，请稍后重试');
       }
     },
   },
@@ -88,9 +93,7 @@ export const errorConfig: RequestConfig = {
   // 请求拦截器
   requestInterceptors: [
     (config: RequestOptions) => {
-      // 拦截请求配置，进行个性化处理。
-      const url = config?.url?.concat('?token=123');
-      return { ...config, url };
+      return { ...config };
     },
   ],
 
@@ -98,10 +101,9 @@ export const errorConfig: RequestConfig = {
   responseInterceptors: [
     (response) => {
       // 拦截响应数据，进行个性化处理
-      const { data } = response as unknown as ResponseStructure;
-
-      if (data?.success === false) {
-        message.error('请求失败！');
+      const responseData = response.data as ResponseStructure | undefined;
+      if (responseData?.success === false) {
+        return response;
       }
       return response;
     },

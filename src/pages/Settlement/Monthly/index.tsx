@@ -3,14 +3,11 @@ import {
   CalculatorOutlined,
   CheckCircleOutlined,
   WarningOutlined,
-  DollarOutlined,
-  StopOutlined,
   DownloadOutlined,
   ClockCircleOutlined,
+  StopOutlined,
   CalendarOutlined,
-  FieldTimeOutlined,
   InteractionOutlined,
-  SearchOutlined,
   QuestionCircleOutlined,
 } from '@ant-design/icons';
 import { PageContainer, ProCard, ProTable } from '@ant-design/pro-components';
@@ -19,7 +16,6 @@ import {
   Button,
   Card,
   Col,
-  Divider,
   message,
   Modal,
   Popconfirm,
@@ -32,9 +28,10 @@ import {
   Drawer,
   DatePicker,
   Upload,
+  Progress,
 } from 'antd';
 import React, { useState } from 'react';
-import { history, useModel, useAccess } from 'umi';
+import { useAccess } from '@umijs/max';
 import { useRequest } from 'ahooks';
 import dayjs from 'dayjs';
 import isSameOrAfter from 'dayjs/plugin/isSameOrAfter';
@@ -46,82 +43,106 @@ dayjs.extend(isSameOrBefore);
 const { Dragger } = Upload;
 const { Text } = Typography;
 
+type TimelineCardItem = {
+  id: number;
+  cardNo: string;
+  userName: string;
+  openDate: string;
+  totalPeriods: number;
+  returnedPeriods: number;
+  status: 'active' | 'stopped' | 'settled';
+  historyStatuses: Record<string, 'active' | 'stopped' | 'settled'>;
+  agentLv1Name?: string;
+  agentLv2Name?: string;
+  agentLv3Name?: string;
+};
+
+type MonthSummaryRow = {
+  month: string;
+  inventoryCount: number;
+  importedCount: number;
+  settleCards: number;
+  billingActiveCount: number;
+  billingStoppedCount: number;
+  pendingAgentCount: number;
+  completedCount: number;
+  totalAmount: number;
+  status: 'processing' | 'archived';
+};
+
+type MonthTrackingDetailRow = {
+  id: number;
+  card_no: string;
+  user_name: string;
+  status: string;
+  upload_status?: 'uploaded' | 'stopped' | 'unuploaded';
+  period_list?: string | null;
+  activated_at: string;
+  agent_lv1_name: string;
+  agent_lv2_name: string;
+  agent_lv3_name: string;
+};
+
+function normalizeTimelineCard(item: any): TimelineCardItem {
+  const openDate = item.activatedAt || item.openDate || dayjs().format('YYYY-MM-DD');
+  const totalPeriods = Number(item.periodCount || item.totalPeriods || item.totalCount || 1);
+  const returnedPeriods = Number(item.settledPeriodCount || item.settledCount || item.returnedPeriods || 0);
+  const currentStatus = String(item.currentStatus || '').toLowerCase();
+  const cardStatus = String(item.cardStatus || item.status || '').toLowerCase();
+  const status: TimelineCardItem['status'] =
+    currentStatus === 'settled'
+      ? 'settled'
+      : cardStatus === 'suspended' || currentStatus === 'skipped'
+        ? 'stopped'
+        : 'active';
+  const historyStatus: 'active' | 'stopped' = cardStatus === 'suspended' || currentStatus === 'skipped' ? 'stopped' : 'active';
+  const historyStatuses: TimelineCardItem['historyStatuses'] = {};
+  const startMonth = dayjs(openDate).startOf('month');
+  const nowMonth = dayjs().startOf('month');
+  for (let cursor = startMonth; cursor.isSameOrBefore(nowMonth); cursor = cursor.add(1, 'month')) {
+    historyStatuses[cursor.format('YYYY-MM')] = historyStatus;
+  }
+  return {
+    id: Number(item.id || item.cardId || 0),
+    cardNo: String(item.cardNo || ''),
+    userName: String(item.userName || ''),
+    openDate,
+    totalPeriods,
+    returnedPeriods,
+    status,
+    historyStatuses,
+    agentLv1Name: item.agentLv1Name || item.belongL1 || '',
+    agentLv2Name: item.agentLv2Name || item.belongL2 || '',
+    agentLv3Name: item.agentLv3Name || item.belongL3 || item.recorderName || '',
+  };
+}
+
 // ====== 视图2：全周期大盘日历 (按月统一下钻) ======
 const TimelineDashboard: React.FC<{
-  systemData: any[];
+  summaryData: MonthSummaryRow[];
   loading: boolean;
-  archivedMonths: string[];
-  onArchive: (month: string) => void;
-}> = ({ systemData, loading, archivedMonths, onArchive }) => {
+  archivedMonths?: string[];
+}> = ({ summaryData, loading, archivedMonths }) => {
   const [detailVisible, setDetailVisible] = useState(false);
-  const [currentMonthData, setCurrentMonthData] = useState<any>(null);
+  const [currentMonthData, setCurrentMonthData] = useState<MonthSummaryRow | null>(null);
   const [viewType, setViewType] = useState<'active' | 'archived'>('active');
-  const access = useAccess(); // Access control for archive button
+  const [detailFilter, setDetailFilter] = useState<'all' | 'uploaded' | 'stopped' | 'unuploaded'>('all');
+  const archivedMonthList = Array.isArray(archivedMonths) ? archivedMonths : [];
+  const { data: monthDetailRows, loading: detailLoading, run: loadMonthDetail } = useRequest(
+    async (month: string) => {
+      const res = await fetch(`/api/settlement/monthly-tracking-detail?month=${month}`);
+      const json = await res.json();
+      if (!res.ok) {
+        throw new Error(json?.message || '获取月度明细失败');
+      }
+      return (json.data || json.items || []) as MonthTrackingDetailRow[];
+    },
+    { manual: true },
+  );
 
-  // 聚合生成每个月的大盘数据
-  const generateMonthRows = () => {
-    const months = [];
-    
-    // 我们回溯 12 个月，并预见 6 个月
-    for (let i = -12; i <= 6; i++) {
-       const targetMonth = dayjs().add(i, 'month');
-       const monthStr = targetMonth.format('YYYY-MM');
-       const isArchived = archivedMonths?.includes(monthStr);
-
-       // 根据当前视图过滤
-       if (viewType === 'active' && isArchived) continue;
-       if (viewType === 'archived' && !isArchived) continue;
-       
-        let total = 0; // 应结算卡数
-        let inventory = 0; // 库中总数
-        let active = 0;
-        let stopped = 0;
-        let missing = 0;
-        let completed = 0;
-        const details: any[] = [];
-
-        (systemData || []).forEach(card => {
-           const openM = dayjs(card.openDate || '2024-01-01').startOf('month');
-           const periodsPassed = targetMonth.diff(openM, 'month');
-           const isFuture = targetMonth.isAfter(dayjs(), 'month');
-
-           if (periodsPassed >= 0 && !isFuture) {
-               inventory++; 
-               
-               if (periodsPassed < card.totalPeriods) {
-                   total++;
-                   const st = card.historyStatuses?.[monthStr];
-                   let finalSt = '';
-                   
-                   if (st === 'active') { active++; finalSt = '在网'; }
-                   else if (st === 'stopped') { stopped++; finalSt = '停机'; }
-                   else { missing++; finalSt = '缺录(默认在网)'; }
-                   
-                   details.push({ 
-                     ...card, 
-                     monthStatus: finalSt, 
-                     currentPeriodInMonth: periodsPassed + 1 
-                   });
-               } else {
-                   completed++;
-               }
-           }
-        });
-
-        // 只要库里有卡，或者在当前月附近，就展示这一行
-        if (inventory > 0 || Math.abs(i) <= 2) {
-          months.push({
-            month: monthStr,
-            isFuture: targetMonth.isAfter(dayjs(), 'month'),
-            isArchived,
-            total, active, stopped, missing, details, inventory, completed
-          });
-        }
-    }
-    return months.reverse(); 
-  };
-
-  const monthDataRows = generateMonthRows();
+  const monthDataRows = (summaryData || []).filter((item) =>
+    viewType === 'active' ? item.status === 'processing' : item.status === 'archived',
+  );
 
   const columns: any[] = [
     { 
@@ -131,89 +152,118 @@ const TimelineDashboard: React.FC<{
             <Space>
                 <Text strong style={{ fontSize: 16 }}>{dom}</Text>
                 {record.month === dayjs().format('YYYY-MM') && <Tag color="blue">本月</Tag>}
-                {record.isArchived && <Tag>已归档</Tag>}
+                {record.status === 'archived' && <Tag>已归档</Tag>}
             </Space>
         )
     },
     { 
         title: '库中总数', 
-        dataIndex: 'inventory',
+        dataIndex: 'inventoryCount',
         render: (val: number) => <Text>{val} 张</Text>
     },
     { 
-        title: '应结算卡数', 
-        dataIndex: 'total',
+        title: '已上传在网名单', 
+        dataIndex: 'importedCount',
         render: (val: number) => <Text strong>{val} 张</Text>
     },
     { 
-        title: '正常在网', 
-        dataIndex: 'active',
+        title: '应结算卡数', 
+        dataIndex: 'settleCards',
+        render: (val: number) => <Text>{val} 张</Text>
+    },
+    { 
+        title: '账单在网', 
+        dataIndex: 'billingActiveCount',
         render: (val: number) => <Text type="success">{val} 张</Text>
     },
     { 
-        title: '已完成', 
-        dataIndex: 'completed',
-        render: (val: number) => <Text style={{ color: '#faad14' }}>{val} 张</Text>
+        title: '账单停机', 
+        dataIndex: 'billingStoppedCount',
+        render: (val: number) => <Text style={{ color: '#ff4d4f' }}>{val} 张</Text>
     },
     { 
-        title: '未上传数据', 
-        dataIndex: 'missing',
-        render: (val: number) => val > 0 ? <Tag color="warning">{val} 张未上传</Tag> : <Text type="secondary">0</Text>
+        title: '已完成代理数', 
+        dataIndex: 'completedCount',
+        render: (val: number) => <Text style={{ color: '#faad14' }}>{val} 张</Text>
     },
     {
         title: '操作',
         valueType: 'option',
+        fixed: 'right' as const,
+        width: 120,
         render: (_: any, record: any) => {
           const actions = [
             <a 
               key="detail" 
               onClick={() => {
-                  setCurrentMonthData(record);
-                  setDetailVisible(true);
+                setCurrentMonthData(record);
+                setDetailFilter('all');
+                setDetailVisible(true);
+                loadMonthDetail(record.month);
               }}
             >
               查看明细
             </a>,
           ];
 
-          const canArchive = !record.isFuture && !record.isArchived && record.missing === 0 && access.canSettleArchive;
-
-          if (canArchive) {
-            actions.push(
-              <Popconfirm 
-                key="archive" 
-                title="确定归档该月份吗？" 
-                description="归档后将移至“已归档”列表，不再在主视图显示。"
-                onConfirm={() => onArchive?.(record.month)}
-              >
-                <a>归档</a>
-              </Popconfirm>
-            );
-          }
           return actions;
         }
     }
   ];
 
   const detailColumns = [
-    { title: '卡号', dataIndex: 'cardNo', copyable: true },
-    { title: '姓名', dataIndex: 'userName' },
-    { title: '归属', dataIndex: 'belongL2' },
-    { 
-      title: '当前期数', 
-      dataIndex: 'currentPeriodInMonth',
-      render: (val: any) => <Tag color="cyan">第 {val} 期</Tag>
+    { title: '卡号', dataIndex: 'card_no', copyable: true },
+    { title: '姓名', dataIndex: 'user_name' },
+    {
+      title: '周期',
+      dataIndex: 'period_list',
+      render: (val: string | null | undefined) => {
+        if (!val) return <Text type="secondary">-</Text>;
+        const periods = String(val)
+          .split(',')
+          .map((item) => item.trim())
+          .filter(Boolean);
+        return (
+          <Tag color="blue">
+            第 {periods.join(' / ')} 期
+          </Tag>
+        );
+      },
     },
     {
-      title: '当月状态',
-      dataIndex: 'monthStatus',
-      render: (val: any) => {
-         if (val === '在网') return <Tag color="green">在网</Tag>;
-         if (val === '停机') return <Tag color="red">已停机</Tag>;
-         return <Tag color="warning">未上传</Tag>;
-      }
-    }
+      title: '名单状态',
+      dataIndex: 'upload_status',
+      render: (val: string) =>
+        val === 'uploaded'
+          ? <Tag color="green">已上传在网</Tag>
+          : val === 'stopped'
+            ? <Tag color="red">已上传停机</Tag>
+            : <Tag color="orange">未上传</Tag>,
+    },
+    {
+      title: '当前状态',
+      dataIndex: 'status',
+      render: (val: string) => (val === 'active' ? <Tag color="green">在网</Tag> : <Tag color="red">停机</Tag>),
+    },
+    { title: '办理日期', dataIndex: 'activated_at' },
+    {
+      title: '一级 / 二级 / 三级',
+      render: (_: any, record: MonthTrackingDetailRow) => (
+        <Space direction="vertical" size={0}>
+          <Text type="secondary">一级：{record.agent_lv1_name}</Text>
+          <Text type="secondary">二级：{record.agent_lv2_name}</Text>
+          <Text type="secondary">三级：{record.agent_lv3_name}</Text>
+        </Space>
+      ),
+    },
   ];
+
+  const filteredDetailRows = (monthDetailRows || []).filter((row) => {
+    if (detailFilter === 'uploaded') return row.upload_status === 'uploaded';
+    if (detailFilter === 'stopped') return row.upload_status === 'stopped';
+    if (detailFilter === 'unuploaded') return row.upload_status === 'unuploaded';
+    return true;
+  });
 
   return (
     <>
@@ -231,7 +281,7 @@ const TimelineDashboard: React.FC<{
         onChange={(k: any) => setViewType(k)}
         items={[
           { key: 'active', label: <Space><ClockCircleOutlined /> 进行中 ({monthDataRows.length})</Space> },
-          { key: 'archived', label: <Space><CheckCircleOutlined /> 已归档 ({archivedMonths?.length || 0})</Space> }
+          { key: 'archived', label: <Space><CheckCircleOutlined /> 已归档 ({archivedMonthList.length})</Space> }
         ]}
         style={{ marginBottom: 16 }}
       />
@@ -241,7 +291,7 @@ const TimelineDashboard: React.FC<{
           <Space>
             <span>{viewType === 'active' ? '各月度结算统计' : '历史归档记录'}</span>
             <Tag color="processing" style={{ fontWeight: 'normal' }}>
-              库中在管总卡量：{systemData?.length || 0} 张
+              已上传月份：{summaryData?.length || 0} 个
             </Tag>
           </Space>
         }
@@ -251,6 +301,7 @@ const TimelineDashboard: React.FC<{
         rowKey="month"
         search={false}
         options={false}
+        scroll={{ x: 'max-content' }}
         pagination={{ pageSize: 12 }}
       />
 
@@ -263,19 +314,49 @@ const TimelineDashboard: React.FC<{
       >
         <ProCard boxShadow>
             <Space size="large" align="center">
-                <Statistic title="应结算总数" value={currentMonthData?.total} suffix="张" />
-                <Statistic title="正常在网" value={currentMonthData?.active} valueStyle={{ color: '#52c41a' }} />
-                <Statistic title="已停机" value={currentMonthData?.stopped} valueStyle={{ color: '#ff4d4f' }} />
-                <Statistic title="已完成" value={currentMonthData?.completed} valueStyle={{ color: '#faad14' }} />
-                <Statistic title="未上传账单" value={currentMonthData?.missing} valueStyle={{ color: '#faad14' }} />
+                <Statistic title="已上传在网名单" value={currentMonthData?.importedCount} suffix="张" />
+                <Statistic title="应结算卡数" value={currentMonthData?.settleCards} valueStyle={{ color: '#1677ff' }} />
+                <Statistic title="账单在网" value={currentMonthData?.billingActiveCount} valueStyle={{ color: '#52c41a' }} />
+                <Statistic title="账单停机" value={currentMonthData?.billingStoppedCount} valueStyle={{ color: '#ff4d4f' }} />
+                <Statistic title="待处理代理" value={currentMonthData?.pendingAgentCount} valueStyle={{ color: '#1677ff' }} />
             </Space>
         </ProCard>
+
+        <Space style={{ marginTop: 16, marginBottom: 8 }} wrap>
+          <Button type={detailFilter === 'all' ? 'primary' : 'default'} size="small" onClick={() => setDetailFilter('all')}>
+            全部 ({(monthDetailRows || []).length})
+          </Button>
+          <Button
+            type={detailFilter === 'uploaded' ? 'primary' : 'default'}
+            size="small"
+            onClick={() => setDetailFilter('uploaded')}
+          >
+            在网 ({(monthDetailRows || []).filter((row) => row.upload_status === 'uploaded').length})
+          </Button>
+          <Button
+            type={detailFilter === 'stopped' ? 'primary' : 'default'}
+            size="small"
+            danger={detailFilter === 'stopped'}
+            onClick={() => setDetailFilter('stopped')}
+          >
+            停机 ({(monthDetailRows || []).filter((row) => row.upload_status === 'stopped').length})
+          </Button>
+          <Button
+            type={detailFilter === 'unuploaded' ? 'primary' : 'default'}
+            size="small"
+            onClick={() => setDetailFilter('unuploaded')}
+          >
+            未上传 ({(monthDetailRows || []).filter((row) => row.upload_status === 'unuploaded').length})
+          </Button>
+        </Space>
         
         <ProTable
           style={{ marginTop: 16 }}
           columns={detailColumns}
-          dataSource={currentMonthData?.details || []}
+          dataSource={filteredDetailRows}
+          loading={detailLoading}
           rowKey="id"
+          scroll={{ x: 'max-content' }}
           search={false}
           options={false}
           pagination={{ pageSize: 10 }}
@@ -297,18 +378,23 @@ const MonthlySettlement: React.FC = () => {
     willPause: 0,
     willComplete: 0,
     extraCount: 0,
+    invalidCycleCount: 0,
+    completedCount: 0,
   });
   const [extraCards, setExtraCards] = useState<any[]>([]);
+  const [uploadPreview, setUploadPreview] = useState<any | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const [confirming, setConfirming] = useState(false);
   const access = useAccess(); // Initialize useAccess
 
   // 获取系统存量数据作为基准
   // 注意：沙盘需要过滤 `settled` 的记录，但【大全景日历】不需要，因此分开拿
   const { data: allCards, loading: systemLoading } = useRequest(async () => {
-    const res = await fetch('/api/cards');
+    const res = await fetch('/api/settlement-plans');
     const json = await res.json();
-    return json.data || [];
+    return (Array.isArray(json.data) ? json.data : []).map(normalizeTimelineCard);
   });
-  const unCompletedCards = (allCards || []).filter((c: any) => c.status !== 'settled');
+  const unCompletedCards = (allCards || []).filter((c: TimelineCardItem) => c.status !== 'settled');
 
   // 计算周期内未上传数据的月份及数量
   const missingMonthsSummary = React.useMemo(() => {
@@ -346,19 +432,10 @@ const MonthlySettlement: React.FC = () => {
     return json.data || [];
   });
 
-  const { run: archiveMonth } = useRequest(async (month: string) => {
-    const res = await fetch('/api/settlement/archive-month', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ month }),
-    });
-    return res.json();
-  }, {
-    manual: true,
-    onSuccess: () => {
-      message.success('月度归档成功');
-      refreshArchived();
-    }
+  const { data: summaryData = [], loading: summaryLoading, refresh: refreshSummary } = useRequest(async () => {
+    const res = await fetch('/api/settlement/monthly-tracking');
+    const json = await res.json();
+    return (json.data || json.items || []) as MonthSummaryRow[];
   });
 
   const downloadTemplate = () => {
@@ -372,161 +449,213 @@ const MonthlySettlement: React.FC = () => {
     document.body.removeChild(link);
   };
 
-  const parseCSV = (text: string) => {
-    const lines = text.split('\n');
-    const headers = lines[0].split(',').map(h => h.trim());
-    return lines.slice(1).filter(line => line.trim()).map(line => {
-      const values = line.split(',').map(v => v.trim());
-      const obj: any = {};
-      headers.forEach((header, index) => {
-        obj[header] = values[index];
-      });
-      return obj;
-    });
-  };
-
   const handleFileUpload = (file: File) => {
-    const reader = new FileReader();
-    reader.onload = (e) => {
+    const run = async () => {
+      setUploading(true);
       try {
-        const text = e.target?.result as string;
-        const uploadedRecords = parseCSV(text);
-        
-        const results = unCompletedCards.map((sysItem: any) => {
-          const match = uploadedRecords.find(up => 
-            String(up['卡号'] || up['手机号'] || up['cardNo']) === sysItem.cardNo
-          );
-          
-          const rawStatus = match ? String(match['状态'] || match['当前状态'] || match['status']) : null;
-          const excelStatus = rawStatus || '缺录/未知'; 
-          
-          const currentPeriods = sysItem.returnedPeriods || 0;
-          const totalPeriods = sysItem.totalPeriods || 12;
-          
-          let action = 'none';
-          let nextStatus = sysItem.status;
-          let nextPeriods = currentPeriods;
-          
-          const isActive = excelStatus.includes('在网') || excelStatus.includes('正') || excelStatus.includes('active');
-          
-          if (match && isActive) {
-             nextStatus = 'active';
-             action = 'settle'; 
-             nextPeriods = currentPeriods + 1;
-             if (nextPeriods >= totalPeriods) {
-                 nextStatus = 'settled';
-             }
-          } else if (match && !isActive) {
-             nextStatus = 'stopped';
-             action = 'pause'; 
-          } else {
-             nextStatus = 'stopped';
-             action = 'missing'; // 缺录
-          }
+        const form = new FormData();
+        form.append('file', file);
+        form.append('importMonth', targetMonth.format('YYYY-MM'));
+        const res = await fetch('/api/imports/upload', {
+          method: 'POST',
+          body: form,
+        });
+        const json = await res.json();
+        if (!res.ok) {
+          throw new Error(json?.message || '上传预览失败');
+        }
 
+        const matched = Array.isArray(json.matched) ? json.matched : [];
+        const matchedRows = Array.isArray(json.matchedRows) ? json.matchedRows : [];
+        const importStatusMap = new Map(
+          matchedRows.map((item: any) => [String(item.cardNo), String(item.status || 'active')]),
+        );
+        const matchedItems = Array.isArray(json.matchedItems) ? json.matchedItems : [];
+        const unmatched = Array.isArray(json.unmatched) ? json.unmatched : [];
+        const invalidCycle = Array.isArray(json.invalidCycle) ? json.invalidCycle : [];
+        const completed = Array.isArray(json.completed) ? json.completed : [];
+        const matchedItemMap = new Map(matchedItems.map((item: any) => [String(item.cardNo), item]));
+        const previewRows = matched.map((cardNo: string) => {
+          const backendItem = matchedItemMap.get(String(cardNo));
+          const sysItem = (allCards || []).find((item: any) => String(item.cardNo) === String(cardNo));
+          const totalPeriods = Math.max(Number(backendItem?.totalPeriods ?? sysItem?.totalPeriods ?? 1), 1);
+          const currentPeriod = Math.min(Math.max(Number(backendItem?.currentPeriod ?? 0), 0), totalPeriods);
           return {
-            ...sysItem,
-            targetMonthStr: targetMonth.format('YYYY-MM'),
-            excelStatus,
-            action,
-            nextStatus,
-            currentPeriods,
+            id: cardNo,
+            cardNo,
+            userName: backendItem?.userName || sysItem?.userName || '-',
+            currentPeriod,
             totalPeriods,
-            nextPeriods,
-            foundInExcel: !!match,
+            action: importStatusMap.get(String(cardNo)) === 'stopped' ? 'pause' : 'settle',
+            nextStatus: importStatusMap.get(String(cardNo)) === 'stopped'
+              ? 'stopped'
+              : (currentPeriod >= totalPeriods ? 'final' : 'active'),
           };
         });
 
-        // 2. 识别系统外多出的卡片 (Excel 有，系统没有)
-        const extras = uploadedRecords.filter(up => {
-          const upNo = String(up['卡号'] || up['手机号'] || up['cardNo']);
-          return !(allCards || []).some((sys: any) => sys.cardNo === upNo);
-        }).map(up => ({
-          cardNo: String(up['卡号'] || up['手机号'] || up['cardNo']),
-          excelStatus: String(up['状态'] || up['当前状态'] || up['status']),
-        }));
-
-        setAuditData(results);
-        setExtraCards(extras);
+        setUploadPreview(json);
+        setAuditData(previewRows);
+        setExtraCards([
+          ...unmatched.map((cardNo: string) => ({ cardNo, excelStatus: '系统未建档' })),
+          ...invalidCycle.map((cardNo: string) => ({ cardNo, excelStatus: '超出结算周期' })),
+          ...completed.map((cardNo: string) => ({ cardNo, excelStatus: '已全部结算，无需上传' })),
+        ]);
         setIsSettled(false);
         setStats({
-          total: results.length,
-          willSettle: results.filter((r: any) => r.action === 'settle').length,
-          willPause: results.filter((r: any) => r.action === 'pause' || r.action === 'missing').length,
-          willComplete: results.filter((r: any) => r.nextStatus === 'settled').length,
-          extraCount: extras.length,
+          total: matched.length,
+          willSettle: previewRows.filter((item: any) => item.action === 'settle').length,
+          willPause: previewRows.filter((item: any) => item.action === 'pause').length,
+          willComplete: previewRows.filter((item: any) => item.nextStatus === 'final').length,
+          extraCount: unmatched.length,
+          invalidCycleCount: invalidCycle.length,
+          completedCount: completed.length,
         });
-        message.success(`月度推演完成，识别到 ${results.length} 笔待处理，${extras.length} 笔系统外卡片`);
-      } catch (err) {
-        message.error('文件解析失败，请确保格式为标准 CSV');
+        message.success(`上传预览完成，匹配 ${matched.length} 张，未识别 ${unmatched.length} 张，超期 ${invalidCycle.length} 张，已完成 ${completed.length} 张`);
+      } catch (error: any) {
+        message.error(error?.message || '上传预览失败');
+      } finally {
+        setUploading(false);
       }
     };
-    reader.readAsText(file);
+    run();
     return false;
   };
 
   const executeSettlement = () => {
-    message.loading({ content: '正在同步结算数据至生命周期...', key: 'settle' });
-    setTimeout(() => {
+    const run = async () => {
+      if (!uploadPreview?.matched?.length) {
+        message.warning('请先上传并预览月结数据');
+        return;
+      }
+
+      const existingMonthSummary = Array.isArray(summaryData)
+        ? summaryData.find((item: any) => item.month === targetMonth.format('YYYY-MM'))
+        : undefined;
+      const hasExistingImport = Number(existingMonthSummary?.importedCount || 0) > 0;
+
+      if (hasExistingImport) {
+        Modal.confirm({
+          title: `覆盖 ${targetMonth.format('YYYY-MM')} 已上传名单`,
+          content: (
+            <div style={{ marginTop: 12 }}>
+              <p>
+                当前月份已存在 <Text strong>{existingMonthSummary?.importedCount || 0}</Text> 张已上传记录。
+              </p>
+              <p>
+                本次确认后会：
+              </p>
+              <ul style={{ paddingLeft: 20, marginBottom: 0 }}>
+                <li>删除该月份旧的上传名单</li>
+                <li>按本次新名单重新写入</li>
+                <li>按新名单重新同步卡片在网/停机状态</li>
+              </ul>
+            </div>
+          ),
+          okText: '确认覆盖',
+          cancelText: '取消',
+          okButtonProps: { danger: true },
+          onOk: () => runConfirmImport(),
+        });
+        return;
+      }
+
+      Modal.confirm({
+        title: `即将导入到 ${targetMonth.format('YYYY-MM')}`,
+        content: (
+          <div style={{ marginTop: 12 }}>
+            <p>
+              本次将把当前上传名单写入 <Text strong>{targetMonth.format('YYYY-MM')}</Text>。
+            </p>
+            <ul style={{ paddingLeft: 20, marginBottom: 0 }}>
+              <li>名单里标记“在网”的卡会更新为在网</li>
+              <li>名单里标记“停机”的卡会保持停机</li>
+              <li>未出现在名单中的卡不改状态</li>
+              <li>并按该月份名单同步对应期次结算状态</li>
+            </ul>
+          </div>
+        ),
+        okText: '确认导入',
+        cancelText: '取消',
+        onOk: () => runConfirmImport(),
+      });
+    };
+
+    const runConfirmImport = async () => {
+      setConfirming(true);
+      message.loading({ content: '正在确认导入并更新卡状态...', key: 'settle' });
+      try {
+        const res = await fetch('/api/imports/confirm', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            importMonth: targetMonth.format('YYYY-MM'),
+            matchedRows: Array.isArray(uploadPreview?.matchedRows) ? uploadPreview.matchedRows : [],
+            cardNos: uploadPreview.matched,
+          }),
+        });
+        const json = await res.json();
+        if (!res.ok) {
+          throw new Error(json?.message || '确认导入失败');
+        }
+        await Promise.all([refreshArchived(), refreshSummary()]);
         setIsSettled(true);
-        message.destroy('settle');
-        
+        const reopenedMonths = Array.isArray(json.reopenedMonths) ? json.reopenedMonths : [];
+        if (reopenedMonths.length) {
+          reopenedMonths.forEach((month: string) => {
+            message.warning({
+              content: `${month} 因新增补录数据，已自动取消归档`,
+              duration: 4,
+            });
+          });
+        }
+        message.success({ content: `月结确认完成，已更新 ${json.updated || 0} 张卡片状态`, key: 'settle' });
         Modal.success({
-          title: `${targetMonth.format('YYYY-MM')} 月度核销报告`,
+          title: `${targetMonth.format('YYYY-MM')} 月结确认完成`,
           width: 520,
           content: (
             <div style={{ marginTop: 16 }}>
-              <Alert 
-                message="核销任务已完成" 
-                description={`系统已将 ${stats.total} 笔数据同步至全量台账。`} 
-                type="success" 
-                showIcon 
+              {reopenedMonths.length > 0 ? (
+                <Alert
+                  style={{ marginBottom: 16 }}
+                  type="warning"
+                  showIcon
+                  message="检测到归档月被重新打开"
+                  description={reopenedMonths.map((month: string) => `${month} 因新增补录数据，已自动取消归档`).join('；')}
+                />
+              ) : null}
+              <Alert
+                message="卡片状态已更新"
+                description={`本次已将 ${json.activeMatchedCount || 0} 张匹配卡片更新为在网，${json.stoppedMatchedCount || 0} 张匹配卡片保持停机，并写入该月份账单数据。`}
+                type="success"
+                showIcon
                 style={{ marginBottom: 16 }}
               />
               <Row gutter={16}>
                 <Col span={12}>
-                  <Statistic 
-                    title="本月满期结档" 
-                    value={stats.willComplete} 
-                    suffix="张" 
-                    valueStyle={{ color: '#faad14', fontWeight: 'bold' }} 
-                  />
-                  <div style={{ fontSize: 12, color: '#999', marginTop: 4 }}>
-                    这些卡片将在后续月份自动移入“已完成”队列，不再产生核销动作。
-                  </div>
+                  <Statistic title="匹配卡数" value={uploadPreview.matchedCount || 0} suffix="张" />
                 </Col>
                 <Col span={12}>
-                  <Statistic 
-                    title="本月新增停机" 
-                    value={stats.willPause} 
-                    suffix="张" 
-                    valueStyle={{ color: '#ff4d4f', fontWeight: 'bold' }} 
-                  />
-                  <div style={{ fontSize: 12, color: '#999', marginTop: 4 }}>
-                    请及时关注停机原因，避免产生长时间的沉默存量。
-                  </div>
+                  <Statistic title="未识别卡数" value={uploadPreview.unmatchedCount || 0} suffix="张" />
+                </Col>
+                <Col span={12}>
+                  <Statistic title="超期卡数" value={uploadPreview.invalidCycleCount || 0} suffix="张" />
+                </Col>
+                <Col span={12}>
+                  <Statistic title="已完成卡数" value={uploadPreview.completedCount || 0} suffix="张" />
                 </Col>
               </Row>
-              {stats.extraCount > 0 && (
-                <>
-                  <Divider dashed />
-                  <Alert 
-                    message="发现系统外异常卡片" 
-                    description={`Excel 中包含 ${stats.extraCount} 笔系统未建档卡号，已自动跳过。`} 
-                    type="error" 
-                    showIcon 
-                  />
-                </>
-              )}
-              <Divider dashed />
-              <div style={{ textAlign: 'center', color: '#666' }}>
-                🎉 本月正常发放佣金：<Text strong type="success">{stats.willSettle} 笔</Text>
-              </div>
             </div>
           ),
-          okText: '好的，去查看大盘',
+          okText: '好的',
         });
-    }, 1500);
+      } catch (error: any) {
+        message.error({ content: error?.message || '确认导入失败', key: 'settle' });
+      } finally {
+        setConfirming(false);
+      }
+    };
+
+    run();
   };
 
   const auditColumns = [
@@ -536,27 +665,28 @@ const MonthlySettlement: React.FC = () => {
       title: '当前期数', 
       width: 100,
       render: (_: any, record: any) => (
-        <Text>{record.currentPeriods} / {record.totalPeriods}</Text>
+        <Text>第 {record.currentPeriod || 0} 期 / 共 {record.totalPeriods} 期</Text>
       )
     },
     {
-      title: '本月核销动作',
+      title: '导入结果',
       dataIndex: 'action',
       width: 140,
       render: (val: any) => {
-          if (val === 'settle') return <Tag color="success" icon={<DollarOutlined />}>正常发放</Tag>;
-          if (val === 'pause') return <Tag color="warning" icon={<StopOutlined />}>暂缓</Tag>;
-          if (val === 'missing') return <Tag color="error" icon={<WarningOutlined />}>挂起</Tag>;
+          if (val === 'settle') return <Tag color="success" icon={<CheckCircleOutlined />}>匹配成功</Tag>;
+          if (val === 'pause') return <Tag color="warning" icon={<StopOutlined />}>停机匹配</Tag>;
+          if (val === 'missing') return <Tag color="error" icon={<WarningOutlined />}>系统未建档</Tag>;
           return <Tag>-</Tag>;
       }
     },
     {
-      title: '预期状态',
+      title: '导入后状态',
       dataIndex: 'nextStatus',
       width: 100,
       render: (val: any) => {
-          if (val === 'settled') return <Tag color="gold">结档</Tag>;
-          if (val === 'active') return <Tag color="green">继续</Tag>;
+          if (val === 'settled') return <Tag color="gold">已完成</Tag>;
+          if (val === 'final') return <Tag color="gold">最后一期</Tag>;
+          if (val === 'active') return <Tag color="green">在网</Tag>;
           if (val === 'stopped') return <Tag color="red">停机</Tag>;
           return <Tag>{val}</Tag>;
       }
@@ -612,7 +742,7 @@ const MonthlySettlement: React.FC = () => {
         <Card 
           title={
             <Space size="large">
-              <span>第一步：上传【运营商对账单】 (.csv)</span>
+              <span>第一步：上传【运营商对账单】</span>
               <Space>
                 <span style={{ fontSize: 14, fontWeight: 'normal', color: '#666' }}>账单所属月份：</span>
                 <DatePicker 
@@ -625,13 +755,30 @@ const MonthlySettlement: React.FC = () => {
             </Space>
           } 
           style={{ marginBottom: 16 }}
-          extra={<Button type="link" icon={<DownloadOutlined />} onClick={downloadTemplate}>下载对账模板</Button>}
+          extra={
+            <Space>
+              <Button type="link" icon={<DownloadOutlined />} onClick={downloadTemplate}>下载对账模板</Button>
+            </Space>
+          }
         >
-          <Dragger accept=".csv" beforeUpload={handleFileUpload} showUploadList={false}>
+          <Dragger accept=".csv,.xlsx" beforeUpload={handleFileUpload} showUploadList={false} disabled={uploading}>
             <p className="ant-upload-drag-icon"><UploadOutlined /></p>
-            <p className="ant-upload-text">点击或将文件拖拽到这里上传</p>
-            <p className="ant-upload-hint">请确保文件中包含明确的“卡号”与“状态”列</p>
+            <p className="ant-upload-text">{uploading ? '正在上传预览...' : '点击或将文件拖拽到这里上传'}</p>
+            <p className="ant-upload-hint">支持 .csv / .xlsx，系统按第一列卡号进行识别</p>
           </Dragger>
+          {uploadPreview && (
+            <div style={{ marginTop: 16 }}>
+              <Alert
+                type="info"
+                showIcon
+                message={`${targetMonth.format('YYYY-MM')} 月导入预览`}
+                description={`导入确认后将自动：名单里标记“在网”的卡更新为在网，标记“停机”的卡保持停机，未出现在名单中的卡不改状态。当前在网卡数：${uploadPreview.activeCount || 0}，匹配 ${uploadPreview.matchedCount || 0} 张，未识别 ${uploadPreview.unmatchedCount || 0} 张`}
+              />
+              <div style={{ marginTop: 12 }}>
+                <Progress percent={uploadPreview.matchedCount + uploadPreview.unmatchedCount > 0 ? Math.round((uploadPreview.matchedCount / (uploadPreview.matchedCount + uploadPreview.unmatchedCount)) * 100) : 0} />
+              </div>
+            </div>
+          )}
         </Card>
       )}
 
@@ -654,24 +801,24 @@ const MonthlySettlement: React.FC = () => {
         <>
           <ProCard gutter={12} ghost style={{ marginBottom: 16 }}>
             <ProCard boxShadow colSpan={4}>
-              <Statistic title="系统管辖总数" value={allCards?.length || 0} suffix="张" />
+              <Statistic title="系统台账总数" value={allCards?.length || 0} suffix="张" />
             </ProCard>
             <ProCard boxShadow colSpan={5}>
-              <Statistic title="本次上传/待核" value={stats.total} suffix="张" />
+              <Statistic title="本次匹配卡数" value={uploadPreview?.matchedCount || stats.total} suffix="张" />
             </ProCard>
             <ProCard boxShadow colSpan={5}>
-              <Statistic title="预测：正常发放" value={stats.willSettle} valueStyle={{ color: '#52c41a' }} prefix={<DollarOutlined />} />
+              <Statistic title="导入前在网数" value={uploadPreview?.activeCount || 0} valueStyle={{ color: '#1677ff' }} prefix={<CalendarOutlined />} />
             </ProCard>
             <ProCard boxShadow colSpan={5}>
-              <Statistic title="预测：停机/暂缓" value={stats.willPause} valueStyle={{ color: '#fa8c16' }} prefix={<WarningOutlined />} />
+              <Statistic title="未识别卡数" value={uploadPreview?.unmatchedCount || stats.extraCount} valueStyle={{ color: '#fa8c16' }} prefix={<WarningOutlined />} />
             </ProCard>
             <ProCard boxShadow colSpan={5}>
-              <Statistic title="预测：满期完成" value={stats.willComplete} valueStyle={{ color: '#faad14' }} prefix={<CheckCircleOutlined />} />
+              <Statistic title="名单标记在网" value={Array.isArray(uploadPreview?.matchedRows) ? uploadPreview.matchedRows.filter((item: any) => item?.status !== 'stopped').length : (uploadPreview?.matchedCount || 0)} valueStyle={{ color: '#52c41a' }} prefix={<InteractionOutlined />} />
             </ProCard>
           </ProCard>
 
           <ProTable
-            headerTitle="本月核销预览清单"
+            headerTitle="本次导入预览清单"
             columns={auditColumns}
             dataSource={auditData}
             rowKey="id"
@@ -683,11 +830,11 @@ const MonthlySettlement: React.FC = () => {
               auditData.length > 0 && !isSettled && access.canSettleExecute && (
                 <Popconfirm
                    title="核销执行确认"
-                   description="确认后将按推演结果增加对应卡片的结算期数，此操作不可逆。"
+                   description="确认后将把本次匹配到的卡片更新为在网，并写入该月份导入记录。"
                    onConfirm={executeSettlement}
                 >
-                  <Button type="primary" danger icon={<InteractionOutlined />}>
-                    确认无误，执行本月全数核销
+                  <Button type="primary" danger loading={confirming} icon={<InteractionOutlined />}>
+                    确认无误，执行月结导入
                   </Button>
                 </Popconfirm>
               )
@@ -720,10 +867,9 @@ const MonthlySettlement: React.FC = () => {
       ),
       children: (
         <TimelineDashboard 
-          systemData={allCards} 
-          loading={systemLoading} 
-          archivedMonths={archivedMonths}
-          onArchive={archiveMonth}
+          summaryData={summaryData}
+          loading={summaryLoading || systemLoading} 
+          archivedMonths={archivedMonths || []}
         />
       ),
     }

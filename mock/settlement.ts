@@ -112,12 +112,6 @@ export default {
       res.status(404).json({ success: false });
     }
   },
-
-  // 结算规则与模板
-  'GET /api/settings/commission-rules': (req: Request, res: Response) => {
-    res.json({ data: { firstCommissionAge: 3, depositReleaseAge: 6 }, success: true });
-  },
-
   'PUT /api/departments/:id/template': (req: Request, res: Response) => {
     const { id } = req.params;
     const { currentTemplateId } = req.body;
@@ -437,27 +431,14 @@ export default {
     return res.json({ data: months, success: true });
   },
 
-  'POST /api/settlement/mark-settled': (req: Request, res: Response) => {
-    const { agentId, month } = req.body;
-    if (!db.settledRecords[month]) {
-      db.settledRecords[month] = [];
+  'POST /api/commission/settle': (req: Request, res: Response) => {
+    const { agentId, settlementMonth } = req.body;
+    if (!db.settledRecords[settlementMonth]) {
+      db.settledRecords[settlementMonth] = [];
     }
-    if (!db.settledRecords[month].includes(agentId)) {
-        db.settledRecords[month].push(agentId);
+    if (!db.settledRecords[settlementMonth].includes(agentId)) {
+        db.settledRecords[settlementMonth].push(agentId);
     }
     res.json({ success: true, message: '结算成功' });
-  },
-
-  'GET /api/settlement/bill-archived-months': (req: Request, res: Response) => {
-      res.json({ data: db.billArchivedMonths || [], success: true });
-  },
-
-  'POST /api/settlement/archive-month-bills': (req: Request, res: Response) => {
-      const { month } = req.body;
-      if (!db.billArchivedMonths) db.billArchivedMonths = [];
-      if (!db.billArchivedMonths.includes(month)) {
-          db.billArchivedMonths.push(month);
-      }
-      res.json({ success: true });
   },
 };

@@ -1,4 +1,4 @@
-import { Timeline, Popover, Spin, Typography, Space, Tag } from 'antd';
+import { Timeline, Popover, Spin, Typography, Space, Tag, Divider } from 'antd';
 import React, { useState } from 'react';
 import { useRequest } from 'ahooks';
 
@@ -29,27 +29,39 @@ const UserHierarchyPopover: React.FC<UserHierarchyPopoverProps> = ({ userName, c
   );
 
   const content = (
-    <div style={{ width: 240, padding: '4px 0' }}>
+    <div style={{ width: 280, padding: '4px 4px 2px' }}>
       {loading ? (
         <div style={{ textAlign: 'center', padding: '20px 0' }}>
           <Spin size="small" />
         </div>
       ) : data?.success ? (
         <>
-          <div style={{ marginBottom: 16, borderBottom: '1px solid #f0f0f0', paddingBottom: 8 }}>
-            <Space direction="vertical" size={0}>
-              <Text strong style={{ fontSize: 16 }}>{data.data.name}</Text>
-              <Text type="secondary" style={{ fontSize: 12 }}>{data.data.deptName} / {data.data.teamName}</Text>
+          <div style={{ marginBottom: 10, paddingBottom: 2 }}>
+            <Space direction="vertical" size={3} style={{ width: '100%' }}>
+              <Text strong style={{ fontSize: 16, lineHeight: 1.3 }}>{data.data.name}</Text>
+              <Space size={[6, 6]} wrap>
+                <Tag color="blue" bordered={false} style={{ marginInlineEnd: 0 }}>
+                  {data.data.deptName}
+                </Tag>
+                <Tag bordered={false} style={{ marginInlineEnd: 0, background: '#f5f5f5', color: '#595959' }}>
+                  {data.data.teamName}
+                </Tag>
+              </Space>
             </Space>
           </div>
+          <Divider style={{ margin: '0 0 12px' }} />
           <Timeline
             mode="left"
             items={(data.data.hierarchy || []).map((item: HierarchyItem, index: number) => ({
-              label: <span style={{ fontSize: 12, color: '#8c8c8c' }}>{item.label}</span>,
+              label: <span style={{ fontSize: 12, color: '#8c8c8c', whiteSpace: 'nowrap' }}>{item.label}</span>,
               children: (
-                <Space>
-                  <Text style={{ fontSize: 13 }}>{item.name}</Text>
-                  {item.role && <Tag color="blue" bordered={false} style={{ fontSize: 11, lineHeight: '16px' }}>{item.role}</Tag>}
+                <Space direction="vertical" size={4} style={{ width: '100%' }}>
+                  <Text style={{ fontSize: 14, lineHeight: 1.35 }}>{item.name}</Text>
+                  {item.role && (
+                    <Tag color="blue" bordered={false} style={{ width: 'fit-content', marginInlineEnd: 0, fontSize: 11, lineHeight: '18px' }}>
+                      {item.role}
+                    </Tag>
+                  )}
                 </Space>
               ),
               color: index === data.data.hierarchy.length - 1 ? 'blue' : 'gray',
@@ -57,7 +69,7 @@ const UserHierarchyPopover: React.FC<UserHierarchyPopoverProps> = ({ userName, c
           />
         </>
       ) : (
-        <Text type="secondary">暂无组织架构信息</Text>
+        <Text type="secondary">{data?.errorMessage || '暂无组织架构信息'}</Text>
       )}
     </div>
   );
